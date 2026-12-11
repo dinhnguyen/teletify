@@ -1,7 +1,31 @@
-import type { TelegramMessage } from './types';
+import type { TelegramCallback, TelegramMessage } from './types';
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : null;
+}
+
+export function parseCallback(update: unknown): TelegramCallback | null {
+  const root = record(update);
+  const callback = record(root?.callback_query);
+  const message = record(callback?.message);
+  const chat = record(message?.chat);
+  if (!callback || !message || !chat) return null;
+
+  const id = callback.id;
+  const data = callback.data;
+  const messageId = message.message_id;
+  const chatId = chat.id;
+
+  if (
+    typeof id !== 'string' ||
+    typeof data !== 'string' ||
+    typeof messageId !== 'number' ||
+    typeof chatId !== 'number'
+  ) {
+    return null;
+  }
+
+  return { id, chatId: String(chatId), messageId, data };
 }
 
 export function parseMessage(update: unknown): TelegramMessage | null {

@@ -5,6 +5,7 @@ import {
   getSourceByLabel, getUser, listSources, rotateSource, setSourceDestination,
 } from './db';
 import { formatAge } from './format';
+import { getMe } from './telegram';
 import type { CommandResult, Env, TelegramMessage, User } from './types';
 
 const UNKNOWN = 'Unknown command. Type /help for the list.';
@@ -40,16 +41,25 @@ function isGroupChat(msg: TelegramMessage): boolean {
   return msg.chatType === 'group' || msg.chatType === 'supergroup';
 }
 
-function routeReply(msg: TelegramMessage, text: string, token = false): CommandResult {
+interface RouteOptions {
+  dm?: boolean;
+  copy?: string;
+  groupNotice?: string;
+}
+
+function routeReply(msg: TelegramMessage, text: string, options: RouteOptions = {}): CommandResult {
   const group = isGroupChat(msg);
-  return {
-    replies: [{
-      chatId: group && token ? String(msg.fromId) : msg.chatId,
-      threadId: group && token ? null : msg.threadId,
-      text,
-    }],
-    deleteCommand: group,
-  };
+  const toDm = group && options.dm === true;
+  const replies: CommandResult['replies'] = [{
+    chatId: toDm ? String(msg.fromId) : msg.chatId,
+    threadId: toDm ? null : msg.threadId,
+    text,
+    ...(options.copy ? { copy: options.copy } : {}),
+  }];
+  if (toDm && options.groupNotice) {
+    replies.push({ chatId: msg.chatId, threadId: msg.threadId, text: options.groupNotice });
+  }
+  return { replies, deleteCommand: group };
 }
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -100,7 +110,15 @@ async function routeHere(
   });
   if (!created.ok) return routeReply(msg, `Label ${label} already exists.`);
 
-  return routeReply(msg, `Token for source ${label}: ${token}\nShown only once.`, true);
+  return routeReply(
+    msg,
+    `Source ${label} created.\nToken: ${token}\nShown only once.`,
+    {
+      dm: true,
+      copy: token,
+      groupNotice: `${msg.fromFirstName}, source ${label} created. Check your private chat with the bot for its token.`,
+    },
+  );
 }
 
 async function routeSet(
@@ -139,7 +157,15 @@ async function routeSet(
   });
   if (!created.ok) return routeReply(msg, `Label ${label} already exists.`);
 
-  return routeReply(msg, `Token for source ${label}: ${token}\nShown only once.`, true);
+  return routeReply(
+    msg,
+    `Source ${label} created.\nToken: ${token}\nShown only once.`,
+    {
+      dm: true,
+      copy: token,
+      groupNotice: `${msg.fromFirstName}, source ${label} created. Check your private chat with the bot for its token.`,
+    },
+  );
 }
 
 async function routeList(env: Env, msg: TelegramMessage, userId: number): Promise<CommandResult> {
@@ -195,7 +221,15 @@ async function routeRotate(
   const rotated = await rotateSource(env.DB, userId, label, await hashToken(token));
   if (!rotated) return routeReply(msg, `No source ${label}.`);
 
-  return routeReply(msg, `New token for ${label}: ${token}\nShown only once.`, true);
+  return routeReply(
+    msg,
+    `New token created for ${label}.\nToken: ${token}\nShown only once.`,
+    {
+      dm: true,
+      copy: token,
+      groupNotice: `${msg.fromFirstName}, new token for ${label} created. Check your private chat with the bot.`,
+    },
+  );
 }
 
 export function parseCommand(text: string): { name: string; args: string[] } | null {
@@ -238,10 +272,16 @@ export async function handleCommand(
       const code = generateCode();
       await createInvite(env.DB, code, uses, now + days * 86_400_000, msg.fromId);
 
+      const params = new URLSearchParams();
+      const username = await getMe(env);
+      if (username) params.set('bot', username);
+      params.set('code', code);
+      const link = `${origin}/guide?${params}`;
+
       return routeReply(
         msg,
-        `Invite code ${code}, ${uses} ${uses === 1 ? 'use' : 'uses'}, expires in ${days} ${days === 1 ? 'day' : 'days'}.`,
-        true,
+        `Invite code ${code}, ${uses} ${uses === 1 ? 'use' : 'uses'}, expires in ${days} ${days === 1 ? 'day' : 'days'}.\nGuide: ${link}`,
+        { dm: true, copy: link },
       );
     })
     .with('/help', async () => reply(msg, HELP))
@@ -261,7 +301,8 @@ export async function handleCommand(
 
       const id = generateId();
       await createLoginToken(env.DB, id, active.userId, now + 5 * 60_000);
-      return routeReply(msg, `Login link: ${origin}/login?t=${id}\nExpires in 5 minutes.`, true);
+      const link = `${origin}/login?t=${id}`;
+      return routeReply(msg, `Login link: ${link}\nExpires in 5 minutes.`, { dm: true, copy: link });
     })
     .with('/route', async () => {
       const active = await requireActiveUser(env, msg.fromId);

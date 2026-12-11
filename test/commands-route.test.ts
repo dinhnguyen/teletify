@@ -9,7 +9,7 @@ import type { TelegramMessage } from '../src/types';
 import { resetDb } from './helpers';
 
 const ORIGIN = 'http://example.com';
-const TOKEN_RE = /^Token for source (\w+): (src_[A-Za-z0-9]{32})\nShown only once\.$/;
+const TOKEN_RE = /^Source (\w+) created\.\nToken: (src_[A-Za-z0-9]{32})\nShown only once\.$/;
 
 beforeEach(resetDb);
 
@@ -43,13 +43,19 @@ describe('/route here', () => {
     );
 
     expect(result.deleteCommand).toBe(true);
-    expect(result.replies).toHaveLength(1);
+    expect(result.replies).toHaveLength(2);
     expect(result.replies[0].chatId).toBe('42');
     expect(result.replies[0].threadId).toBeNull();
+    expect(result.replies[1]).toEqual({
+      chatId: '-1001',
+      threadId: 7,
+      text: 'Hung, source backup created. Check your private chat with the bot for its token.',
+    });
 
     const match = result.replies[0].text.match(TOKEN_RE);
     expect(match).not.toBeNull();
     expect(match![1]).toBe('backup');
+    expect(result.replies[0].copy).toBe(match![2]);
 
     const source = await getSourceByLabel(env.DB, 42, 'backup');
     expect(source).toMatchObject({ chatId: '-1001', threadId: 7 });
@@ -247,13 +253,37 @@ describe('/id, /route del, /route rotate', () => {
 
     const result = await handleCommand(env, message({ text: '/route rotate backup' }), 1000, ORIGIN);
 
-    const match = result.replies[0].text.match(/^New token for backup: (src_[A-Za-z0-9]{32})\nShown only once\.$/);
+    const match = result.replies[0].text.match(/^New token created for backup\.\nToken: (src_[A-Za-z0-9]{32})\nShown only once\.$/);
     expect(match).not.toBeNull();
     expect(await findSourceByToken(env.DB, 'h1')).toBeNull();
     expect(await findSourceByToken(env.DB, await hashToken(match![1]))).toMatchObject({ label: 'backup' });
 
     const missing = await handleCommand(env, message({ text: '/route rotate nope' }), 1000, ORIGIN);
     expect(missing.replies[0].text).toBe('No source nope.');
+  });
+
+  it('notifies the group when a rotated token is sent to DM', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-1001', threadId: 7, createdAt: 0,
+    });
+
+    const result = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'supergroup', threadId: 7, text: '/route rotate backup' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.deleteCommand).toBe(true);
+    expect(result.replies).toHaveLength(2);
+    expect(result.replies[0].chatId).toBe('42');
+    expect(result.replies[0].copy).toMatch(/^src_[A-Za-z0-9]{32}$/);
+    expect(result.replies[1]).toEqual({
+      chatId: '-1001',
+      threadId: 7,
+      text: 'Hung, new token for backup created. Check your private chat with the bot.',
+    });
   });
 });
 

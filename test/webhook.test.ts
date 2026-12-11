@@ -2,7 +2,7 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInvite, createUserIfAbsent, getUser, listSeenChats } from '../src/db';
 import type { Env } from '../src/types';
-import { parseMessage } from '../src/update';
+import { parseCallback, parseMessage } from '../src/update';
 import { handleWebhook } from '../src/webhook';
 import { resetDb } from './helpers';
 
@@ -36,6 +36,18 @@ function update(overrides: Record<string, unknown> = {}): unknown {
   };
 }
 
+function callbackUpdate(data = 'delete'): unknown {
+  return {
+    update_id: 2,
+    callback_query: {
+      id: 'cb1',
+      from: { id: 42, first_name: 'Hung' },
+      message: { message_id: 55, chat: { id: 42, type: 'private' }, date: 1 },
+      data,
+    },
+  };
+}
+
 function post(body: unknown, secret: string | null = 'test-secret'): Promise<Response> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (secret !== null) headers['X-Telegram-Bot-Api-Secret-Token'] = secret;
@@ -53,6 +65,11 @@ describe('parseMessage', () => {
     });
     expect(parseMessage({})).toBeNull();
     expect(parseMessage({ message: { message_id: 10 } })).toBeNull();
+
+    expect(parseCallback(callbackUpdate())).toEqual({
+      id: 'cb1', chatId: '42', messageId: 55, data: 'delete',
+    });
+    expect(parseCallback(update())).toBeNull();
   });
 });
 
@@ -112,13 +129,38 @@ describe('webhook handling', () => {
 
     expect(res.status).toBe(200);
 
-    const send = calls.find((c) => c.url.endsWith('/sendMessage'));
-    expect(send!.payload.chat_id).toBe('42');
-    expect('message_thread_id' in send!.payload).toBe(false);
-    expect(String(send!.payload.text)).toMatch(/^Token for source backup: src_[A-Za-z0-9]{32}\nShown only once\.$/);
+    const sent = calls.filter((c) => c.url.endsWith('/sendMessage'));
+    expect(sent).toHaveLength(2);
+    expect(sent[1].payload).toEqual({
+      chat_id: '-1001',
+      message_thread_id: 7,
+      text: 'Hung, source backup created. Check your private chat with the bot for its token.',
+    });
+    expect(sent[0].payload.chat_id).toBe('42');
+    expect('message_thread_id' in sent[0].payload).toBe(false);
+    expect(String(sent[0].payload.text)).toMatch(/^Source backup created\.\nToken: src_[A-Za-z0-9]{32}\nShown only once\.$/);
+    const token = String(sent[0].payload.text).match(/src_[A-Za-z0-9]{32}/)![0];
+    expect(sent[0].payload.reply_markup).toEqual({
+      inline_keyboard: [[
+        { text: 'Copy', copy_text: { text: token } },
+        { text: 'Delete', callback_data: 'delete' },
+      ]],
+    });
 
     const deleted = calls.find((c) => c.url.endsWith('/deleteMessage'));
     expect(deleted!.payload).toEqual({ chat_id: '-1001', message_id: 10 });
+  });
+
+  it('deletes the message behind a delete callback', async () => {
+    const res = await post(callbackUpdate());
+
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://api.telegram.org/bottest-token/deleteMessage',
+      'https://api.telegram.org/bottest-token/answerCallbackQuery',
+    ]);
+    expect(calls[0].payload).toEqual({ chat_id: '42', message_id: 55 });
+    expect(calls[1].payload).toEqual({ callback_query_id: 'cb1' });
   });
 
   it('records the sender seen chat with title and thread', async () => {

@@ -40,6 +40,14 @@ export interface Outgoing {
   chatId: string;
   threadId: number | null;
   text: string;
+  copy?: string;
+}
+
+export interface TelegramCallback {
+  id: string;
+  chatId: string;
+  messageId: number;
+  data: string;
 }
 
 export interface TelegramMessage {

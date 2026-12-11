@@ -289,3 +289,42 @@ describe('admin', () => {
     expect(after.headers.get('Location')).toBe('/login');
   });
 });
+
+describe('guide', () => {
+  it('serves the integration guide without a session', async () => {
+    const res = await get(null, '/guide');
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+
+    const html = await res.text();
+    expect(html).toContain('How to use Teletify');
+    expect(html).toContain('/start');
+    expect(html).toContain('/route rotate');
+    expect(html).toContain('X-Source-Token');
+    expect(html).toContain('http://example.com/ingest');
+    expect(html).toContain('409');
+    expect(html).toContain('Shell function');
+    expect(html).toContain('Python');
+    expect(html).toContain('GitHub Actions');
+  });
+
+  it('shows the bot and invite code from the link', async () => {
+    const res = await get(null, '/guide?bot=TeletifyBot&code=ABC12345');
+
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('@TeletifyBot');
+    expect(html).toContain('/start ABC12345');
+    expect(html).toContain('https://t.me/TeletifyBot?start=ABC12345');
+  });
+
+  it('ignores malformed invite parameters', async () => {
+    const res = await get(null, '/guide?bot=%22%3E%3Cscript%3E&code=bad');
+
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('/start YOUR_INVITE_CODE');
+  });
+});

@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleCommand, parseCommand } from '../src/commands';
 import { createInvite, createUserIfAbsent, consumeLoginToken, getUser, setUserActive } from '../src/db';
 import type { TelegramMessage } from '../src/types';
@@ -7,7 +7,14 @@ import { resetDb } from './helpers';
 
 const ORIGIN = 'http://example.com';
 
-beforeEach(resetDb);
+beforeEach(async () => {
+  await resetDb();
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, result: { username: 'TeletifyBot' } }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function message(overrides: Partial<TelegramMessage> = {}): TelegramMessage {
   return {
@@ -47,7 +54,8 @@ describe('accounts and invites', () => {
 
     const result = await handleCommand(env, message({ fromId: 100, text: '/invite' }), 1000, ORIGIN);
 
-    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 1 use, expires in 7 days\.$/);
+    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 1 use, expires in 7 days\.\nGuide: http:\/\/example\.com\/guide\?bot=TeletifyBot&code=[A-Z0-9]{8}$/);
+    expect(result.replies[0].copy).toMatch(/^http:\/\/example\.com\/guide\?bot=TeletifyBot&code=[A-Z0-9]{8}$/);
     expect(await env.DB.prepare('SELECT uses_left, expires_at, created_by FROM invites').first())
       .toEqual({ uses_left: 1, expires_at: 1000 + 7 * 86_400_000, created_by: 100 });
   });
@@ -57,7 +65,7 @@ describe('accounts and invites', () => {
 
     const result = await handleCommand(env, message({ fromId: 100, text: '/invite 2 3' }), 1000, ORIGIN);
 
-    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 2 uses, expires in 3 days\.$/);
+    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 2 uses, expires in 3 days\.\nGuide: http:\/\/example\.com\/guide\?bot=TeletifyBot&code=[A-Z0-9]{8}$/);
     expect(await env.DB.prepare('SELECT uses_left, expires_at FROM invites').first())
       .toEqual({ uses_left: 2, expires_at: 1000 + 3 * 86_400_000 });
   });
@@ -94,7 +102,8 @@ describe('accounts and invites', () => {
     expect(result.deleteCommand).toBe(true);
     expect(result.replies[0].chatId).toBe('100');
     expect(result.replies[0].threadId).toBeNull();
-    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 1 use, expires in 7 days\.$/);
+    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 1 use, expires in 7 days\.\nGuide: http:\/\/example\.com\/guide\?bot=TeletifyBot&code=[A-Z0-9]{8}$/);
+    expect(result.replies[0].copy).toMatch(/^http:\/\/example\.com\/guide\?bot=TeletifyBot&code=[A-Z0-9]{8}$/);
   });
 
   it('redeems a code once and rejects reuse', async () => {
@@ -154,6 +163,7 @@ describe('accounts and invites', () => {
     const match = result.replies[0].text.match(/^Login link: http:\/\/example\.com\/login\?t=([a-f0-9]{32})\nExpires in 5 minutes\.$/);
 
     expect(match).not.toBeNull();
+    expect(result.replies[0].copy).toBe(`http://example.com/login?t=${match![1]}`);
     expect(await consumeLoginToken(env.DB, match![1], 1000)).toBe(42);
   });
 
@@ -170,5 +180,7 @@ describe('accounts and invites', () => {
     expect(result.deleteCommand).toBe(true);
     expect(result.replies[0].chatId).toBe('42');
     expect(result.replies[0].text).toMatch(/^Login link: /);
+    const match = result.replies[0].text.match(/login\?t=([a-f0-9]{32})/);
+    expect(result.replies[0].copy).toBe(`http://example.com/login?t=${match![1]}`);
   });
 });

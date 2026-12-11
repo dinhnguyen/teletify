@@ -1,8 +1,8 @@
 import { handleCommand } from './commands';
 import { recordSeenChat } from './db';
-import { deleteMessage, sendMessage } from './telegram';
-import type { CommandResult, Env } from './types';
-import { parseMessage } from './update';
+import { answerCallbackQuery, deleteMessage, sendMessage } from './telegram';
+import type { CommandResult, Env, TelegramCallback } from './types';
+import { parseCallback, parseMessage } from './update';
 
 function secretMatches(provided: string | null, expected: string): boolean {
   if (provided === null) return false;
@@ -10,6 +10,16 @@ function secretMatches(provided: string | null, expected: string): boolean {
   const a = encoder.encode(provided);
   const b = encoder.encode(expected);
   return a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
+}
+
+async function handleCallback(env: Env, callback: TelegramCallback): Promise<void> {
+  if (callback.data !== 'delete') {
+    await answerCallbackQuery(env, callback.id);
+    return;
+  }
+
+  const deleted = await deleteMessage(env, callback.chatId, callback.messageId);
+  await answerCallbackQuery(env, callback.id, deleted ? undefined : 'Could not delete this message.');
 }
 
 export async function handleWebhook(
@@ -30,7 +40,11 @@ export async function handleWebhook(
   }
 
   const msg = parseMessage(update);
-  if (!msg) return new Response('ok');
+  if (!msg) {
+    const callback = parseCallback(update);
+    if (callback) await handleCallback(env, callback);
+    return new Response('ok');
+  }
 
   try {
     await recordSeenChat(env.DB, msg.fromId, msg.chatId, msg.threadId ?? 0, msg.chatTitle, msg.chatType, now);
@@ -47,7 +61,7 @@ export async function handleWebhook(
   }
 
   for (const outgoing of result.replies) {
-    await sendMessage(env, outgoing.chatId, outgoing.threadId, outgoing.text);
+    await sendMessage(env, outgoing.chatId, outgoing.threadId, outgoing.text, null, outgoing.copy);
   }
 
   if (result.deleteCommand && (msg.chatType === 'group' || msg.chatType === 'supergroup')) {

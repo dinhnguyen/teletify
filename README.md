@@ -52,10 +52,13 @@ A source posts to `POST /ingest` with its token. The Worker checks the token has
    export TG_TOKEN='123456:ABC...'
    export WEBHOOK_SECRET='the same secret as step 3'
    export WORKER_URL='https://teletify.<your-subdomain>.workers.dev'
-   curl "https://api.telegram.org/bot${TG_TOKEN}/setWebhook?url=${WORKER_URL}/webhook&secret_token=${WEBHOOK_SECRET}"
+   curl -sS -X POST "https://api.telegram.org/bot${TG_TOKEN}/setWebhook" \
+     --data-urlencode "url=${WORKER_URL}/webhook" \
+     --data-urlencode "secret_token=${WEBHOOK_SECRET}" \
+     --data-urlencode 'allowed_updates=["message","callback_query"]'
    ```
 
-   The response is `{"ok":true,...}`. Do not call `/webhook` from anything except Telegram.
+   The response is `{"ok":true,...}`. `callback_query` is required for the buttons on token messages. Re-run this step after deploying a version that adds new update types. Do not call `/webhook` from anything except Telegram.
 
 6. Learn the id of any group the bot should reach. Add the bot to the group, send a message there, then send `/id` in the group. The web destination picker also lists chats the bot has seen.
 
@@ -79,7 +82,7 @@ npm run dev
 
 1. Send `/login` to the bot in a private chat. Open the one-time link; it expires in five minutes and the session lasts seven days.
 2. Create a source at `/sources/new`. Pick a destination the bot has seen, paste a chat id for a group the bot is in, or choose "Set later in Telegram".
-3. Copy the token from the response. It is shown only once. If it is lost, rotate the source and update the caller.
+3. Copy the token from the response. It is shown only once. If it is lost, rotate the source and update the caller. The message has Copy and Delete buttons; Delete removes it from the chat.
 4. Send a message to the source:
 
    ```sh
@@ -93,6 +96,8 @@ npm run dev
    The script reads stdin, posts it to `/ingest`, and prints the response body and HTTP status. Set `TELETIFY_PARSE_MODE=HTML` to send Telegram HTML instead of plain text. Put both variables in the job's environment, not in the script.
 
 See [docs/integration.md](docs/integration.md) for response codes, HTML formatting, webhook relays, and retry rules.
+
+For AI clients, `npm run mcp` starts a local stdio MCP server with a `send_notification` tool. Setup and config are in [docs/integration.md#ai-clients-mcp](docs/integration.md#ai-clients-mcp).
 
 ## Commands
 

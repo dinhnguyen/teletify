@@ -149,6 +149,31 @@ exit "$code"
 
 `notify-run.sh` reads stdin and prints the HTTP status code. Set `TELETIFY_PARSE_MODE=HTML` when the job emits markup. Truncate noisy output before sending, or let the Worker truncate at 4000 characters.
 
+## AI clients (MCP)
+
+The repository includes a local stdio MCP server with one tool, `send_notification`. It wraps the same `/ingest` call, so responses and limits are identical. The base URL and token come from the server's environment, never from tool arguments.
+
+Install dependencies once, then point the client at the server:
+
+```json
+{
+  "mcpServers": {
+    "teletify": {
+      "command": "/absolute/path/to/teletify/node_modules/.bin/tsx",
+      "args": ["/absolute/path/to/teletify/mcp/server.ts"],
+      "env": {
+        "TELETIFY_URL": "https://teletify.<your-subdomain>.workers.dev",
+        "TELETIFY_TOKEN": "${TELETIFY_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Claude Code expands `${TELETIFY_TOKEN}` from the environment. A client without expansion needs the token in the config file directly; keep that file out of version control.
+
+The tool takes `text` and an optional `parse_mode` of `plain` or `html`. It returns `Delivered.` on success, or the status and error from `/ingest` (for example `409 not_routed`) without throwing. The server writes JSON-RPC on stdout and logs only on stderr, so do not add `console.log` to it.
+
 ## Webhook senders
 
 Teletify accepts plain text on `/ingest`, not third-party webhook payloads. A service that posts JSON, signs its requests, or uses its own event schema needs a small relay:
