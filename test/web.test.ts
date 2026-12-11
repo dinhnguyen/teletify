@@ -1,0 +1,241 @@
+import { env, SELF } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateId, hashToken } from '../src/auth';
+import {
+  createLoginToken, createSource, createUserIfAbsent, findSourceByToken,
+  getSourceByLabel, recordSeenChat,
+} from '../src/db';
+import { resetDb } from './helpers';
+
+let telegram: Array<{ status: number; body: unknown }> = [];
+let telegramUrls: string[] = [];
+
+beforeEach(async () => {
+  await resetDb();
+  telegram = [];
+  telegramUrls = [];
+  vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+    telegramUrls.push(String(input));
+    const next = telegram.shift();
+    if (!next) throw new Error('unexpected telegram call');
+    return Response.json(next.body, { status: next.status });
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  expect(telegram).toHaveLength(0);
+});
+
+async function login(userId = 42): Promise<string> {
+  const id = generateId();
+  await createLoginToken(env.DB, id, userId, 9_999_999_999_999);
+  const res = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+  expect(res.status).toBe(302);
+  const set = res.headers.get('Set-Cookie') ?? '';
+  const sid = set.match(/sid=([^;]+)/);
+  return `sid=${sid![1]}`;
+}
+
+function get(cookie: string | null, path: string): Promise<Response> {
+  const headers: Record<string, string> = {};
+  if (cookie) headers.Cookie = cookie;
+  return SELF.fetch(`http://example.com${path}`, { headers, redirect: 'manual' });
+}
+
+function post(cookie: string | null, path: string, fields: Record<string, string>): Promise<Response> {
+  const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded' };
+  if (cookie) headers.Cookie = cookie;
+  return SELF.fetch(`http://example.com${path}`, {
+    method: 'POST',
+    headers,
+    body: new URLSearchParams(fields),
+    redirect: 'manual',
+  });
+}
+
+describe('login', () => {
+  it('redirects without a session and signs in once', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+
+    const anonymous = await get(null, '/');
+    expect(anonymous.status).toBe(302);
+    expect(anonymous.headers.get('Location')).toBe('/login');
+
+    const id = generateId();
+    await createLoginToken(env.DB, id, 42, 9_999_999_999_999);
+    const res = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/');
+    const set = res.headers.get('Set-Cookie') ?? '';
+    expect(set).toContain('HttpOnly');
+    expect(set).toContain('Secure');
+    expect(set).toContain('SameSite=Lax');
+    expect(set).toContain('Max-Age=604800');
+    const sid = set.match(/sid=([^;]+)/)![1];
+
+    const dashboard = await get(`sid=${sid}`, '/');
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.headers.get('Cache-Control')).toBe('no-store');
+    expect(await dashboard.text()).toContain('Your sources');
+
+    const reuse = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+    expect(reuse.status).toBe(400);
+    expect(await reuse.text()).toContain('Link expired.');
+
+    const out = await post(`sid=${sid}`, '/logout', {});
+    expect(out.status).toBe(303);
+    expect(out.headers.get('Set-Cookie')).toContain('Max-Age=0');
+    expect((await get(`sid=${sid}`, '/')).status).toBe(302);
+  });
+});
+
+describe('source creation', () => {
+  it('creates from a seen chat and never shows the token again', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-1001', 12, 'Backup crew', 'supergroup', 1);
+    const cookie = await login();
+
+    const res = await post(cookie, '/sources/new', { label: 'backup', mode: 'seen', seen: '-1001:12' });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const html = await res.text();
+    expect(html).toContain('Source created');
+    expect(html).toContain('Shown only once.');
+    const token = html.match(/src_[A-Za-z0-9]{32}/)![0];
+
+    const source = await getSourceByLabel(env.DB, 42, 'backup');
+    expect(source).toMatchObject({ chatId: '-1001', threadId: 12 });
+    expect(source!.tokenHash).toBe(await hashToken(token));
+
+    const dashboard = await get(cookie, '/');
+    expect(await dashboard.text()).not.toContain(token);
+  });
+
+  it('validates a manual chat with getChat and records it', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    const cookie = await login();
+
+    telegram.push({ status: 200, body: { ok: true, result: { title: 'Crew', type: 'supergroup' } } });
+    const ok = await post(cookie, '/sources/new', {
+      label: 'backup', mode: 'manual', chat_id: '-1001', thread_id: '7',
+    });
+
+    expect(ok.status).toBe(200);
+    expect(telegramUrls[0]).toBe('https://api.telegram.org/bottest-token/getChat');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({ chatId: '-1001', threadId: 7 });
+
+    telegram.push({ status: 400, body: { ok: false, description: 'Bad Request: chat not found' } });
+    const bad = await post(cookie, '/sources/new', {
+      label: 'other', mode: 'manual', chat_id: '-9999',
+    });
+
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).toContain('The bot is not in that chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
+  });
+
+  it('creates an unrouted source with mode later', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    const cookie = await login();
+
+    const res = await post(cookie, '/sources/new', { label: 'alerts', mode: 'later' });
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('Not routed yet');
+    expect(await getSourceByLabel(env.DB, 42, 'alerts')).toMatchObject({ chatId: null, threadId: null });
+  });
+
+  it('re-renders the form on a duplicate label and escapes it', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+
+    const duplicate = await post(cookie, '/sources/new', { label: 'backup', mode: 'later' });
+    expect(duplicate.status).toBe(400);
+    const html = await duplicate.text();
+    expect(html).toContain('Label backup already exists.');
+    expect(html).toContain('value="backup"');
+
+    const invalid = await post(cookie, '/sources/new', { label: '<b>', mode: 'later' });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).toContain('&lt;b&gt;');
+  });
+
+  it('shows only the caller seen chats and rejects a foreign chat', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createUserIfAbsent(env.DB, 43, 'Other', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-1001', 0, 'Mine', 'group', 1);
+    await recordSeenChat(env.DB, 43, '-2002', 0, 'Theirs', 'group', 1);
+    const cookie = await login();
+
+    const page = await get(cookie, '/sources/new');
+    const html = await page.text();
+    expect(html).toContain('Mine');
+    expect(html).not.toContain('Theirs');
+
+    const foreign = await post(cookie, '/sources/new', { label: 'x', mode: 'seen', seen: '-2002:0' });
+    expect(foreign.status).toBe(400);
+  });
+});
+
+describe('rotate and delete', () => {
+  it('scopes both actions to the owner', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createUserIfAbsent(env.DB, 43, 'Other', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+    await createSource(env.DB, {
+      userId: 43, label: 'cv', tokenHash: 'h2', chatId: '43', threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+
+    const rotated = await post(cookie, '/rotate', { label: 'backup' });
+    expect(rotated.status).toBe(200);
+    expect(rotated.headers.get('Cache-Control')).toBe('no-store');
+    const token = (await rotated.text()).match(/src_[A-Za-z0-9]{32}/)![0];
+    expect(await findSourceByToken(env.DB, 'h1')).toBeNull();
+    expect(await findSourceByToken(env.DB, await hashToken(token))).toMatchObject({ label: 'backup' });
+    expect(await findSourceByToken(env.DB, 'h2')).not.toBeNull();
+
+    const deleted = await post(cookie, '/delete', { label: 'backup' });
+    expect(deleted.status).toBe(303);
+    expect(deleted.headers.get('Location')).toBe('/');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+    expect(await getSourceByLabel(env.DB, 43, 'cv')).not.toBeNull();
+  });
+});
+
+describe('admin', () => {
+  it('rejects non-admins and lets admins invite and lock', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);
+
+    const userCookie = await login(42);
+    expect((await get(userCookie, '/admin')).status).toBe(403);
+
+    const adminCookie = await login(100);
+    const page = await get(adminCookie, '/admin');
+    expect(page.status).toBe(200);
+    expect(page.headers.get('Cache-Control')).toBe('no-store');
+    expect(await page.text()).toContain('Invite a user');
+
+    const invite = await post(adminCookie, '/admin/invite', { uses: '2', days: '3' });
+    expect(invite.status).toBe(200);
+    expect(await invite.text()).toMatch(/Invite code [A-Z0-9]{8}/);
+    expect(await env.DB.prepare('SELECT uses_left, expires_at FROM invites').first())
+      .toMatchObject({ uses_left: 2 });
+
+    const lock = await post(adminCookie, '/admin/user', { user_id: '42', active: '0' });
+    expect(lock.status).toBe(303);
+
+    const after = await get(userCookie, '/');
+    expect(after.status).toBe(302);
+    expect(after.headers.get('Location')).toBe('/login');
+  });
+});

@@ -1,5 +1,6 @@
 import { handleIngest } from './ingest';
 import type { Env } from './types';
+import { handleWeb } from './web';
 import { handleWebhook } from './webhook';
 
 export default {
@@ -16,6 +17,6 @@ export default {
     if (url.pathname === '/webhook') {
       return handleWebhook(env, request, now, url.origin);
     }
-    return new Response('Not found', { status: 404 });
+    return handleWeb(env, request, url, now);
   },
 } satisfies ExportedHandler<Env>;

@@ -87,6 +87,13 @@ export async function setUserActive(db: D1Database, userId: number, active: 0 | 
   await db.prepare('UPDATE users SET active = ? WHERE user_id = ?').bind(active, userId).run();
 }
 
+export async function listUsers(db: D1Database): Promise<User[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM users ORDER BY role, first_name')
+    .all<UserRow>();
+  return results.map(toUser);
+}
+
 export async function createInvite(
   db: D1Database,
   code: string,
@@ -286,4 +293,8 @@ export async function getSession(db: D1Database, id: string, now: number): Promi
     .bind(id, now)
     .first<{ user_id: number }>();
   return row ? row.user_id : null;
+}
+
+export async function deleteSession(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run();
 }

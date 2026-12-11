@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleCommand, parseCommand } from '../src/commands';
-import { createInvite, createUserIfAbsent, getUser, setUserActive } from '../src/db';
+import { createInvite, createUserIfAbsent, consumeLoginToken, getUser, setUserActive } from '../src/db';
 import type { TelegramMessage } from '../src/types';
 import { resetDb } from './helpers';
 
@@ -127,5 +127,30 @@ describe('accounts and invites', () => {
 
     const plain = await handleCommand(env, message({ text: 'hello' }), 1000, ORIGIN);
     expect(plain.replies[0].text).toBe('Unknown command. Type /help for the list.');
+  });
+
+  it('issues a one-time login link', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+
+    const result = await handleCommand(env, message({ text: '/login' }), 1000, ORIGIN);
+    const match = result.replies[0].text.match(/^Login link: http:\/\/example\.com\/login\?t=([a-f0-9]{32})\nExpires in 5 minutes\.$/);
+
+    expect(match).not.toBeNull();
+    expect(await consumeLoginToken(env.DB, match![1], 1000)).toBe(42);
+  });
+
+  it('sends the login link to the sender DM in a group', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+
+    const result = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'group', text: '/login' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.deleteCommand).toBe(true);
+    expect(result.replies[0].chatId).toBe('42');
+    expect(result.replies[0].text).toMatch(/^Login link: /);
   });
 });

@@ -1,7 +1,7 @@
 import { match } from 'ts-pattern';
-import { generateCode, generateToken, hashToken } from './auth';
+import { generateCode, generateId, generateToken, hashToken } from './auth';
 import {
-  consumeInvite, createInvite, createSource, createUserIfAbsent, deleteSource,
+  consumeInvite, createInvite, createLoginToken, createSource, createUserIfAbsent, deleteSource,
   getSourceByLabel, getUser, listSources, rotateSource, setSourceDestination,
 } from './db';
 import { formatAge } from './format';
@@ -22,6 +22,7 @@ const HELP = [
   '/route del <label> - delete a source',
   '/id - show this chat id',
   '/status - show delivery status',
+  '/login - get a web login link',
   '/help - show this list',
 ].join('\n');
 
@@ -241,6 +242,14 @@ export async function handleCommand(
       const active = await requireActiveUser(env, msg.fromId);
       if (!active) return reply(msg, NOT_ACTIVATED);
       return statusList(env, msg, active.userId, now);
+    })
+    .with('/login', async () => {
+      const active = await requireActiveUser(env, msg.fromId);
+      if (!active) return reply(msg, NOT_ACTIVATED);
+
+      const id = generateId();
+      await createLoginToken(env.DB, id, active.userId, now + 5 * 60_000);
+      return routeReply(msg, `Login link: ${origin}/login?t=${id}\nExpires in 5 minutes.`, true);
     })
     .with('/route', async () => {
       const active = await requireActiveUser(env, msg.fromId);
