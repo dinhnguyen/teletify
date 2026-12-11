@@ -30,7 +30,7 @@ afterEach(() => {
 async function login(userId = 42): Promise<string> {
   const id = generateId();
   await createLoginToken(env.DB, id, userId, 9_999_999_999_999);
-  const res = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+  const res = await post(null, '/login', { t: id });
   expect(res.status).toBe(302);
   const set = res.headers.get('Set-Cookie') ?? '';
   const sid = set.match(/sid=([^;]+)/);
@@ -55,7 +55,7 @@ function post(cookie: string | null, path: string, fields: Record<string, string
 }
 
 describe('login', () => {
-  it('redirects without a session and signs in once', async () => {
+  it('confirms on GET and signs in on POST', async () => {
     await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
 
     const anonymous = await get(null, '/');
@@ -64,7 +64,16 @@ describe('login', () => {
 
     const id = generateId();
     await createLoginToken(env.DB, id, 42, 9_999_999_999_999);
-    const res = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+
+    // A link preview can fetch the GET without signing anyone in.
+    const confirm = await get(null, `/login?t=${id}`);
+    expect(confirm.status).toBe(200);
+    const form = await confirm.text();
+    expect(form).toContain('Log in');
+    expect(form).toContain(`action="/login"`);
+    expect(form).toContain(`name="t" value="${id}"`);
+
+    const res = await post(null, '/login', { t: id });
 
     expect(res.status).toBe(302);
     expect(res.headers.get('Location')).toBe('/');
@@ -80,7 +89,7 @@ describe('login', () => {
     expect(dashboard.headers.get('Cache-Control')).toBe('no-store');
     expect(await dashboard.text()).toContain('Your sources');
 
-    const reuse = await SELF.fetch(`http://example.com/login?t=${id}`, { redirect: 'manual' });
+    const reuse = await post(null, '/login', { t: id });
     expect(reuse.status).toBe(400);
     expect(await reuse.text()).toContain('Link expired.');
 

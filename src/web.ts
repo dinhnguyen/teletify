@@ -614,18 +614,37 @@ async function adminPage(
   `);
 }
 
-async function handleLogin(env: Env, url: URL, now: number): Promise<Response> {
-  const id = url.searchParams.get('t');
-  const userId = id ? await consumeLoginToken(env.DB, id, now) : null;
-
-  if (userId === null) {
-    return page('Link expired', null, `
+function expiredLink(): Response {
+  return page('Link expired', null, `
       <div class="center">
         <h1 style="margin-top:40px">Link expired.</h1>
         <p>Login links work once and last five minutes. Send <span class="mono">/login</span> to the bot to get a new one.</p>
       </div>
     `, 400);
-  }
+}
+
+function handleLogin(url: URL): Response {
+  const id = url.searchParams.get('t');
+  if (!id) return expiredLink();
+
+  return page('Log in', null, `
+    <div class="center">
+      <h1 style="margin-top:40px">Log in</h1>
+      <p>This link works once and lasts five minutes.</p>
+      <form method="post" action="/login" style="margin-top:24px">
+        <input type="hidden" name="t" value="${escapeHtml(id)}">
+        <button class="btn btn-primary" type="submit">Log in</button>
+      </form>
+    </div>
+  `);
+}
+
+async function handleLoginSubmit(env: Env, request: Request, now: number): Promise<Response> {
+  const form = await readForm(request);
+  const id = form ? field(form, 't') : '';
+  const userId = id ? await consumeLoginToken(env.DB, id, now) : null;
+
+  if (userId === null) return expiredLink();
 
   const session = generateId();
   await createSession(env.DB, session, userId, now + SESSION_SECONDS * 1000);
@@ -656,7 +675,11 @@ async function handleLogout(env: Env, request: Request): Promise<Response> {
 
 export async function handleWeb(env: Env, request: Request, url: URL, now: number): Promise<Response> {
   if (url.pathname === '/login' && request.method === 'GET') {
-    return handleLogin(env, url, now);
+    return handleLogin(url);
+  }
+
+  if (url.pathname === '/login' && request.method === 'POST') {
+    return handleLoginSubmit(env, request, now);
   }
 
   if (url.pathname === '/logout' && request.method === 'POST') {
