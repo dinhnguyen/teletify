@@ -7,7 +7,7 @@
     {
       "binding": "DB",
       "database_name": "teletify",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "6e32834d-95e8-4f14-bbff-8bdf9e0b4450",
       "migrations_dir": "migrations"
     }
   ]

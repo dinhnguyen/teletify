@@ -29,40 +29,35 @@ A source posts to `POST /ingest` with its token. The Worker checks the token has
    npx wrangler d1 create teletify
    ```
 
-3. Set your Telegram user id as `ADMIN_ID` in the `vars` block of `wrangler.jsonc`. The admin is created on the first message from that id.
-
-   ```jsonc
-   "vars": { "ADMIN_ID": "123456789" }
-   ```
-
-   Send `/id` to the bot from a private chat to read your id. The first admin must exist before anyone sends `/id`, so use the id from @userinfobot or the Bot API if needed.
-
-4. Store the bot token and a webhook secret. Generate the secret with `openssl rand -hex 32`; keep it for step 6.
+3. Store the bot token, webhook secret, and your Telegram user id as Worker secrets. The admin is created on the first message from that id.
 
    ```sh
    npx wrangler secret put TG_TOKEN
-   npx wrangler secret put WEBHOOK_SECRET
+   npx wrangler secret put WEBHOOK_SECRET   # openssl rand -hex 32
+   npx wrangler secret put ADMIN_ID
    ```
 
-5. Apply migrations and deploy.
+   Send `/id` to the bot from a private chat to read your id. The first admin must exist before anyone sends `/id`, so use the id from @userinfobot or the Bot API if needed. Keep the webhook secret for step 5.
+
+4. Apply migrations and deploy.
 
    ```sh
    npm run migrate:remote
    npm run deploy
    ```
 
-6. Point Telegram at the Worker. Put the bot token and secret in environment variables first, so they are not written to shell history.
+5. Point Telegram at the Worker. Put the bot token and secret in environment variables first, so they are not written to shell history.
 
    ```sh
    export TG_TOKEN='123456:ABC...'
-   export WEBHOOK_SECRET='the same secret as step 4'
+   export WEBHOOK_SECRET='the same secret as step 3'
    export WORKER_URL='https://teletify.<your-subdomain>.workers.dev'
    curl "https://api.telegram.org/bot${TG_TOKEN}/setWebhook?url=${WORKER_URL}/webhook&secret_token=${WEBHOOK_SECRET}"
    ```
 
    The response is `{"ok":true,...}`. Do not call `/webhook` from anything except Telegram.
 
-7. Learn the id of any group the bot should reach. Add the bot to the group, send a message there, then send `/id` in the group. The web destination picker also lists chats the bot has seen.
+6. Learn the id of any group the bot should reach. Add the bot to the group, send a message there, then send `/id` in the group. The web destination picker also lists chats the bot has seen.
 
 ## Local development
 
