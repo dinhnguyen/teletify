@@ -1,9 +1,16 @@
 import { match } from 'ts-pattern';
-import { generateCode } from './auth';
-import { consumeInvite, createInvite, createUserIfAbsent, getUser } from './db';
-import type { CommandResult, Env, TelegramMessage } from './types';
+import { generateCode, generateToken, hashToken } from './auth';
+import {
+  consumeInvite, createInvite, createSource, createUserIfAbsent, deleteSource,
+  getSourceByLabel, getUser, listSources, rotateSource, setSourceDestination,
+} from './db';
+import type { CommandResult, Env, TelegramMessage, User } from './types';
 
 const UNKNOWN = 'Unknown command. Type /help for the list.';
+const NOT_ACTIVATED = 'Not activated. Use /start <code>.';
+const LABEL_ERROR = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
+const DEST_ERROR = 'Destination must look like -1001234567890 or -1001234567890:7.';
+const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const HELP = [
   'Commands:',
@@ -21,9 +28,142 @@ function reply(msg: TelegramMessage, text: string): CommandResult {
   return { replies: [{ chatId: msg.chatId, threadId: msg.threadId, text }], deleteCommand: false };
 }
 
+function isGroupChat(msg: TelegramMessage): boolean {
+  return msg.chatType === 'group' || msg.chatType === 'supergroup';
+}
+
+function routeReply(msg: TelegramMessage, text: string, token = false): CommandResult {
+  const group = isGroupChat(msg);
+  return {
+    replies: [{
+      chatId: group && token ? String(msg.fromId) : msg.chatId,
+      threadId: group && token ? null : msg.threadId,
+      text,
+    }],
+    deleteCommand: group,
+  };
+}
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function parseDestination(raw: string | undefined): { chatId: string; threadId: number | null } | null {
+  if (!raw) return null;
+  const [chatId, threadRaw, ...rest] = raw.split(':');
+  if (rest.length > 0 || !/^-?\d+$/.test(chatId)) return null;
+  if (threadRaw === undefined) return { chatId, threadId: null };
+  if (!/^\d+$/.test(threadRaw)) return null;
+  return { chatId, threadId: Number(threadRaw) };
+}
+
+async function requireActiveUser(env: Env, fromId: number): Promise<User | null> {
+  const user = await getUser(env.DB, fromId);
+  return user && user.active === 1 ? user : null;
+}
+
+async function routeHere(
+  env: Env,
+  msg: TelegramMessage,
+  userId: number,
+  label: string,
+  now: number,
+): Promise<CommandResult> {
+  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+
+  const existing = await getSourceByLabel(env.DB, userId, label);
+  if (existing) {
+    if (existing.chatId === null) {
+      await setSourceDestination(env.DB, userId, label, msg.chatId, msg.threadId);
+      return routeReply(msg, `${label} now sends here.`);
+    }
+    return routeReply(msg, `Label ${label} already exists.`);
+  }
+
+  const token = generateToken();
+  const created = await createSource(env.DB, {
+    userId,
+    label,
+    tokenHash: await hashToken(token),
+    chatId: msg.chatId,
+    threadId: msg.threadId,
+    createdAt: now,
+  });
+  if (!created.ok) return routeReply(msg, `Label ${label} already exists.`);
+
+  return routeReply(msg, `Token for source ${label}: ${token}\nShown only once.`, true);
+}
+
+async function routeSet(
+  env: Env,
+  msg: TelegramMessage,
+  userId: number,
+  label: string,
+  rawDestination: string | undefined,
+  now: number,
+): Promise<CommandResult> {
+  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+
+  const destination = parseDestination(rawDestination);
+  if (!destination) return routeReply(msg, DEST_ERROR);
+
+  const existing = await getSourceByLabel(env.DB, userId, label);
+  if (existing) {
+    await setSourceDestination(env.DB, userId, label, destination.chatId, destination.threadId);
+    return routeReply(msg, `${label} now sends to ${destination.chatId}${destination.threadId ? ':' + destination.threadId : ''}.`);
+  }
+
+  const token = generateToken();
+  const created = await createSource(env.DB, {
+    userId,
+    label,
+    tokenHash: await hashToken(token),
+    chatId: destination.chatId,
+    threadId: destination.threadId,
+    createdAt: now,
+  });
+  if (!created.ok) return routeReply(msg, `Label ${label} already exists.`);
+
+  return routeReply(msg, `Token for source ${label}: ${token}\nShown only once.`, true);
+}
+
+async function routeList(env: Env, msg: TelegramMessage, userId: number): Promise<CommandResult> {
+  const sources = await listSources(env.DB, userId);
+  if (sources.length === 0) return routeReply(msg, 'No sources yet.');
+
+  const lines = sources.map((s) => {
+    if (s.chatId === null) return `${s.label} -> not routed`;
+    return `${s.label} -> ${s.chatId}${s.threadId === null ? '' : ':' + s.threadId}`;
+  });
+  return routeReply(msg, lines.join('\n'));
+}
+
+async function routeDel(
+  env: Env,
+  msg: TelegramMessage,
+  userId: number,
+  label: string,
+): Promise<CommandResult> {
+  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+
+  const deleted = await deleteSource(env.DB, userId, label);
+  return routeReply(msg, deleted ? `Deleted ${label}.` : `No source ${label}.`);
+}
+
+async function routeRotate(
+  env: Env,
+  msg: TelegramMessage,
+  userId: number,
+  label: string,
+): Promise<CommandResult> {
+  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+
+  const token = generateToken();
+  const rotated = await rotateSource(env.DB, userId, label, await hashToken(token));
+  if (!rotated) return routeReply(msg, `No source ${label}.`);
+
+  return routeReply(msg, `New token for ${label}: ${token}\nShown only once.`, true);
 }
 
 export function parseCommand(text: string): { name: string; args: string[] } | null {
@@ -71,5 +211,22 @@ export async function handleCommand(
       );
     })
     .with('/help', async () => reply(msg, HELP))
+    .with('/id', async () => {
+      const active = await requireActiveUser(env, msg.fromId);
+      if (!active) return reply(msg, NOT_ACTIVATED);
+      return routeReply(msg, `Chat id: ${msg.chatId}, topic: ${msg.threadId ?? 'none'}.`);
+    })
+    .with('/route', async () => {
+      const active = await requireActiveUser(env, msg.fromId);
+      if (!active) return reply(msg, NOT_ACTIVATED);
+
+      return match(parsed.args[0])
+        .with('here', async () => routeHere(env, msg, active.userId, parsed.args[1], now))
+        .with('set', async () => routeSet(env, msg, active.userId, parsed.args[1], parsed.args[2], now))
+        .with('list', async () => routeList(env, msg, active.userId))
+        .with('del', async () => routeDel(env, msg, active.userId, parsed.args[1]))
+        .with('rotate', async () => routeRotate(env, msg, active.userId, parsed.args[1]))
+        .otherwise(async () => routeReply(msg, UNKNOWN));
+    })
     .otherwise(async () => reply(msg, UNKNOWN));
 }

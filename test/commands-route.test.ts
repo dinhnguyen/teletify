@@ -1,0 +1,238 @@
+import { env } from 'cloudflare:test';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { hashToken } from '../src/auth';
+import { handleCommand } from '../src/commands';
+import {
+  createSource, createUserIfAbsent, findSourceByToken, getSourceByLabel, setUserActive,
+} from '../src/db';
+import type { TelegramMessage } from '../src/types';
+import { resetDb } from './helpers';
+
+const ORIGIN = 'http://example.com';
+const TOKEN_RE = /^Token for source (\w+): (src_[A-Za-z0-9]{32})\nShown only once\.$/;
+
+beforeEach(resetDb);
+
+function message(overrides: Partial<TelegramMessage> = {}): TelegramMessage {
+  return {
+    messageId: 1,
+    chatId: '42',
+    chatType: 'private',
+    chatTitle: null,
+    threadId: null,
+    fromId: 42,
+    fromFirstName: 'Hung',
+    text: '/route here backup',
+    ...overrides,
+  };
+}
+
+async function activeUser(userId = 42): Promise<void> {
+  await createUserIfAbsent(env.DB, userId, 'Hung', 'user', 0);
+}
+
+describe('/route here', () => {
+  it('sends the token to DM in a group and stores the group destination', async () => {
+    await activeUser();
+
+    const result = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'supergroup', threadId: 7, text: '/route here backup' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.deleteCommand).toBe(true);
+    expect(result.replies).toHaveLength(1);
+    expect(result.replies[0].chatId).toBe('42');
+    expect(result.replies[0].threadId).toBeNull();
+
+    const match = result.replies[0].text.match(TOKEN_RE);
+    expect(match).not.toBeNull();
+    expect(match![1]).toBe('backup');
+
+    const source = await getSourceByLabel(env.DB, 42, 'backup');
+    expect(source).toMatchObject({ chatId: '-1001', threadId: 7 });
+    expect(source!.tokenHash).toBe(await hashToken(match![2]));
+  });
+
+  it('replies in place in a private chat', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message(), 1000, ORIGIN);
+
+    expect(result.deleteCommand).toBe(false);
+    expect(result.replies[0].chatId).toBe('42');
+    expect(result.replies[0].threadId).toBeNull();
+    expect((await getSourceByLabel(env.DB, 42, 'backup'))!.chatId).toBe('42');
+  });
+
+  it('binds an unrouted source without issuing a token', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'alerts', tokenHash: 'h3', chatId: null, threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message({ text: '/route here alerts' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('alerts now sends here.');
+    expect(result.deleteCommand).toBe(false);
+    const source = await getSourceByLabel(env.DB, 42, 'alerts');
+    expect(source).toMatchObject({ chatId: '42', threadId: null, tokenHash: 'h3' });
+  });
+
+  it('rejects a duplicate routed label', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-1', threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message(), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('Label backup already exists.');
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sources').first()).toEqual({ n: 1 });
+  });
+
+  it('rejects an invalid label', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message({ text: '/route here bad!' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text)
+      .toBe('Labels may contain letters, digits, underscore and hyphen, up to 32 characters.');
+  });
+});
+
+describe('/route set', () => {
+  it('rejects a malformed destination', async () => {
+    await activeUser();
+
+    const badChat = await handleCommand(env, message({ text: '/route set backup nope' }), 1000, ORIGIN);
+    expect(badChat.replies[0].text)
+      .toBe('Destination must look like -1001234567890 or -1001234567890:7.');
+
+    const badThread = await handleCommand(env, message({ text: '/route set backup -100:abc' }), 1000, ORIGIN);
+    expect(badThread.replies[0].text)
+      .toBe('Destination must look like -1001234567890 or -1001234567890:7.');
+  });
+
+  it('creates a source at the destination with a token', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message({ text: '/route set backup -100:9' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toMatch(TOKEN_RE);
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({ chatId: '-100', threadId: 9 });
+  });
+
+  it('moves an existing source and keeps its token', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message({ text: '/route set backup -200:9' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('backup now sends to -200:9.');
+    expect(await getSourceByLabel(env.DB, 42, 'backup'))
+      .toMatchObject({ chatId: '-200', threadId: 9, tokenHash: 'h1' });
+  });
+});
+
+describe('/route list', () => {
+  it('lists only the caller sources and marks unrouted ones', async () => {
+    await activeUser(42);
+    await activeUser(43);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: 7, createdAt: 0,
+    });
+    await createSource(env.DB, {
+      userId: 42, label: 'alerts', tokenHash: 'h2', chatId: null, threadId: null, createdAt: 0,
+    });
+    await createSource(env.DB, {
+      userId: 43, label: 'cv', tokenHash: 'h3', chatId: '43', threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message({ text: '/route list' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('alerts -> not routed\nbackup -> -100:7');
+    expect(result.replies[0].text).not.toContain('cv');
+  });
+
+  it('reports an empty list', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message({ text: '/route list' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('No sources yet.');
+  });
+});
+
+describe('/id, /route del, /route rotate', () => {
+  it('shows the chat id and topic', async () => {
+    await activeUser();
+
+    const noTopic = await handleCommand(env, message({ text: '/id' }), 1000, ORIGIN);
+    expect(noTopic.replies[0].text).toBe('Chat id: 42, topic: none.');
+
+    const topic = await handleCommand(env, message({ text: '/id', chatId: '-100', threadId: 7 }), 1000, ORIGIN);
+    expect(topic.replies[0].text).toBe('Chat id: -100, topic: 7.');
+  });
+
+  it('deletes a source and revokes its token', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message({ text: '/route del backup' }), 1000, ORIGIN);
+    expect(result.replies[0].text).toBe('Deleted backup.');
+    expect(await findSourceByToken(env.DB, 'h1')).toBeNull();
+
+    const again = await handleCommand(env, message({ text: '/route del backup' }), 1000, ORIGIN);
+    expect(again.replies[0].text).toBe('No source backup.');
+  });
+
+  it('rotates a token and invalidates the old hash', async () => {
+    await activeUser();
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+
+    const result = await handleCommand(env, message({ text: '/route rotate backup' }), 1000, ORIGIN);
+
+    const match = result.replies[0].text.match(/^New token for backup: (src_[A-Za-z0-9]{32})\nShown only once\.$/);
+    expect(match).not.toBeNull();
+    expect(await findSourceByToken(env.DB, 'h1')).toBeNull();
+    expect(await findSourceByToken(env.DB, await hashToken(match![1]))).toMatchObject({ label: 'backup' });
+
+    const missing = await handleCommand(env, message({ text: '/route rotate nope' }), 1000, ORIGIN);
+    expect(missing.replies[0].text).toBe('No source nope.');
+  });
+});
+
+describe('activation gate', () => {
+  it('rejects missing and inactive users before validating the label', async () => {
+    const missing = await handleCommand(env, message({ text: '/route here bad!' }), 1000, ORIGIN);
+    expect(missing.replies[0].text).toBe('Not activated. Use /start <code>.');
+
+    await activeUser();
+    await setUserActive(env.DB, 42, 0);
+    const inactive = await handleCommand(env, message({ text: '/route here bad!' }), 1000, ORIGIN);
+    expect(inactive.replies[0].text).toBe('Not activated. Use /start <code>.');
+  });
+
+  it('marks group route commands for deletion without issuing tokens in the group', async () => {
+    await activeUser();
+
+    const result = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'group', text: '/route list' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.deleteCommand).toBe(true);
+    expect(result.replies[0].chatId).toBe('-1001');
+  });
+});
