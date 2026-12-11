@@ -4,6 +4,7 @@ import {
   consumeInvite, createInvite, createSource, createUserIfAbsent, deleteSource,
   getSourceByLabel, getUser, listSources, rotateSource, setSourceDestination,
 } from './db';
+import { formatAge } from './format';
 import type { CommandResult, Env, TelegramMessage, User } from './types';
 
 const UNKNOWN = 'Unknown command. Type /help for the list.';
@@ -139,6 +140,24 @@ async function routeList(env: Env, msg: TelegramMessage, userId: number): Promis
   return routeReply(msg, lines.join('\n'));
 }
 
+async function statusList(
+  env: Env,
+  msg: TelegramMessage,
+  userId: number,
+  now: number,
+): Promise<CommandResult> {
+  const sources = await listSources(env.DB, userId);
+  if (sources.length === 0) return routeReply(msg, 'No sources yet.');
+
+  const lines = sources.map((s) => {
+    if (s.chatId === null) return `${s.label} | not routed`;
+    if (s.lastAt === null) return `${s.label} | never sent`;
+    const state = s.lastOk === 1 ? 'ok' : `error ${s.lastCode}`;
+    return `${s.label} | ${formatAge(now - s.lastAt)} | ${state}`;
+  });
+  return routeReply(msg, lines.join('\n'));
+}
+
 async function routeDel(
   env: Env,
   msg: TelegramMessage,
@@ -215,6 +234,11 @@ export async function handleCommand(
       const active = await requireActiveUser(env, msg.fromId);
       if (!active) return reply(msg, NOT_ACTIVATED);
       return routeReply(msg, `Chat id: ${msg.chatId}, topic: ${msg.threadId ?? 'none'}.`);
+    })
+    .with('/status', async () => {
+      const active = await requireActiveUser(env, msg.fromId);
+      if (!active) return reply(msg, NOT_ACTIVATED);
+      return statusList(env, msg, active.userId, now);
     })
     .with('/route', async () => {
       const active = await requireActiveUser(env, msg.fromId);
