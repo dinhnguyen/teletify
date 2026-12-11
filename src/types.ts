@@ -1,0 +1,48 @@
+export interface Env {
+  DB: D1Database;
+  TG_TOKEN: string;
+  WEBHOOK_SECRET: string;
+  ADMIN_ID: string;
+}
+
+export type Role = 'admin' | 'user';
+
+export interface User {
+  userId: number;
+  role: Role;
+  active: number;
+  firstName: string;
+  joinedAt: number;
+}
+
+export interface Source {
+  id: number;
+  userId: number;
+  label: string;
+  tokenHash: string;
+  chatId: string | null;
+  threadId: number | null;
+  createdAt: number;
+  lastAt: number | null;
+  lastOk: number | null;
+  lastCode: number | null;
+  lastError: string | null;
+}
+
+export interface SeenChat {
+  chatId: string;
+  threadId: number;
+  title: string | null;
+  type: string;
+}
+
+export interface Outgoing {
+  chatId: string;
+  threadId: number | null;
+  text: string;
+}
+
+export interface CommandResult {
+  replies: Outgoing[];
+  deleteCommand: boolean;
+}
