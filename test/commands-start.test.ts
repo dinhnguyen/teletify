@@ -129,6 +129,24 @@ describe('accounts and invites', () => {
     expect(plain.replies[0].text).toBe('Unknown command. Type /help for the list.');
   });
 
+  it('stays silent for plain text and unknown commands in a group', async () => {
+    const plain = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'group', text: 'hello' }),
+      1000,
+      ORIGIN,
+    );
+    const unknown = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'group', text: '/bogus' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(plain).toEqual({ replies: [], deleteCommand: false });
+    expect(unknown).toEqual({ replies: [], deleteCommand: false });
+  });
+
   it('issues a one-time login link', async () => {
     await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
 

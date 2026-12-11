@@ -260,6 +260,14 @@ function field(form: FormData, name: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+async function readForm(request: Request): Promise<FormData | null> {
+  try {
+    return await request.formData();
+  } catch {
+    return null;
+  }
+}
+
 function seenLabel(chat: SeenChat, userId: number): string {
   if (chat.chatId === String(userId)) return 'Direct message with the bot';
   const kind = chat.type === 'channel' ? 'Channel' : 'Group';
@@ -459,7 +467,8 @@ async function createFromForm(
   request: Request,
   now: number,
 ): Promise<Response> {
-  const form = await request.formData();
+  const form = await readForm(request);
+  if (!form) return textResponse(400, 'Bad request.');
   const chats = await listSeenChats(env.DB, user.userId);
   const modeRaw = field(form, 'mode');
   const values: FormValues = {
@@ -498,6 +507,9 @@ async function createFromForm(
     }
     if (thread === undefined) {
       return formPage(user, chats, values, 'Topic id must be a number.', 400);
+    }
+    if (!values.chatId.startsWith('-') && thread !== null) {
+      return formPage(user, chats, values, 'A topic id is only valid for a group chat.', 400);
     }
 
     const chat = await getChat(env, values.chatId);
@@ -679,7 +691,9 @@ export async function handleWeb(env: Env, request: Request, url: URL, now: numbe
   }
 
   if (url.pathname === '/rotate' && request.method === 'POST') {
-    const label = field(await request.formData(), 'label');
+    const form = await readForm(request);
+    if (!form) return textResponse(400, 'Bad request.');
+    const label = field(form, 'label');
     if (!LABEL_RE.test(label)) return textResponse(400, LABEL_ERROR);
 
     const token = generateToken();
@@ -692,7 +706,9 @@ export async function handleWeb(env: Env, request: Request, url: URL, now: numbe
   }
 
   if (url.pathname === '/delete' && request.method === 'POST') {
-    const label = field(await request.formData(), 'label');
+    const form = await readForm(request);
+    if (!form) return textResponse(400, 'Bad request.');
+    const label = field(form, 'label');
     if (LABEL_RE.test(label)) await deleteSource(env.DB, user.userId, label);
     return redirect('/', 303);
   }
@@ -706,7 +722,8 @@ export async function handleWeb(env: Env, request: Request, url: URL, now: numbe
   if (url.pathname === '/admin/invite' && request.method === 'POST') {
     if (user.role !== 'admin') return textResponse(403, 'Admin only.');
 
-    const form = await request.formData();
+    const form = await readForm(request);
+    if (!form) return textResponse(400, 'Bad request.');
     const uses = Number(field(form, 'uses'));
     const days = Number(field(form, 'days'));
     const code = generateCode();
@@ -724,7 +741,8 @@ export async function handleWeb(env: Env, request: Request, url: URL, now: numbe
   if (url.pathname === '/admin/user' && request.method === 'POST') {
     if (user.role !== 'admin') return textResponse(403, 'Admin only.');
 
-    const form = await request.formData();
+    const form = await readForm(request);
+    if (!form) return textResponse(400, 'Bad request.');
     const userId = Number(field(form, 'user_id'));
     if (!Number.isInteger(userId)) return textResponse(400, 'Bad user id.');
     if (userId === user.userId) return textResponse(400, 'You cannot lock yourself.');

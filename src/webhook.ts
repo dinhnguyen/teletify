@@ -1,7 +1,7 @@
 import { handleCommand } from './commands';
 import { recordSeenChat } from './db';
 import { deleteMessage, sendMessage } from './telegram';
-import type { Env } from './types';
+import type { CommandResult, Env } from './types';
 import { parseMessage } from './update';
 
 function secretMatches(provided: string | null, expected: string): boolean {
@@ -38,7 +38,14 @@ export async function handleWebhook(
     console.error('recordSeenChat failed', error);
   }
 
-  const result = await handleCommand(env, msg, now, origin);
+  let result: CommandResult;
+  try {
+    result = await handleCommand(env, msg, now, origin);
+  } catch (error) {
+    console.error('handleCommand failed', error);
+    return new Response('ok');
+  }
+
   for (const outgoing of result.replies) {
     await sendMessage(env, outgoing.chatId, outgoing.threadId, outgoing.text);
   }

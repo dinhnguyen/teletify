@@ -12,6 +12,7 @@ const NOT_ACTIVATED = 'Not activated. Use /start <code>.';
 const LABEL_ERROR = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
 const DEST_ERROR = 'Destination must look like -1001234567890 or -1001234567890:7.';
 const DEST_OWNER_ERROR = 'You can only route to your own DM or to a group chat.';
+const THREAD_GROUP_ERROR = 'A topic id is only valid for a group chat.';
 const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const HELP = [
@@ -29,6 +30,10 @@ const HELP = [
 
 function reply(msg: TelegramMessage, text: string): CommandResult {
   return { replies: [{ chatId: msg.chatId, threadId: msg.threadId, text }], deleteCommand: false };
+}
+
+function quiet(): CommandResult {
+  return { replies: [], deleteCommand: false };
 }
 
 function isGroupChat(msg: TelegramMessage): boolean {
@@ -58,7 +63,7 @@ function parseDestination(raw: string | undefined): { chatId: string; threadId: 
   if (rest.length > 0 || !/^-?\d+$/.test(chatId)) return null;
   if (threadRaw === undefined) return { chatId, threadId: null };
   if (!/^\d+$/.test(threadRaw)) return null;
-  return { chatId, threadId: Number(threadRaw) };
+  return { chatId, threadId: Number(threadRaw) || null };
 }
 
 async function requireActiveUser(env: Env, fromId: number): Promise<User | null> {
@@ -73,7 +78,7 @@ async function routeHere(
   label: string,
   now: number,
 ): Promise<CommandResult> {
-  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+  if (!label || !LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
 
   const existing = await getSourceByLabel(env.DB, userId, label);
   if (existing) {
@@ -106,12 +111,15 @@ async function routeSet(
   rawDestination: string | undefined,
   now: number,
 ): Promise<CommandResult> {
-  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+  if (!label || !LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
 
   const destination = parseDestination(rawDestination);
   if (!destination) return routeReply(msg, DEST_ERROR);
   if (!destination.chatId.startsWith('-') && destination.chatId !== String(userId)) {
     return routeReply(msg, DEST_OWNER_ERROR);
+  }
+  if (!destination.chatId.startsWith('-') && destination.threadId !== null) {
+    return routeReply(msg, THREAD_GROUP_ERROR);
   }
 
   const existing = await getSourceByLabel(env.DB, userId, label);
@@ -169,7 +177,7 @@ async function routeDel(
   userId: number,
   label: string,
 ): Promise<CommandResult> {
-  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+  if (!label || !LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
 
   const deleted = await deleteSource(env.DB, userId, label);
   return routeReply(msg, deleted ? `Deleted ${label}.` : `No source ${label}.`);
@@ -181,7 +189,7 @@ async function routeRotate(
   userId: number,
   label: string,
 ): Promise<CommandResult> {
-  if (!LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
+  if (!label || !LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
 
   const token = generateToken();
   const rotated = await rotateSource(env.DB, userId, label, await hashToken(token));
@@ -209,7 +217,7 @@ export async function handleCommand(
   }
 
   const parsed = parseCommand(msg.text);
-  if (!parsed) return reply(msg, UNKNOWN);
+  if (!parsed) return isGroupChat(msg) ? quiet() : reply(msg, UNKNOWN);
 
   return match(parsed.name)
     .with('/start', async () => {
@@ -265,7 +273,7 @@ export async function handleCommand(
         .with('list', async () => routeList(env, msg, active.userId))
         .with('del', async () => routeDel(env, msg, active.userId, parsed.args[1]))
         .with('rotate', async () => routeRotate(env, msg, active.userId, parsed.args[1]))
-        .otherwise(async () => routeReply(msg, UNKNOWN));
+        .otherwise(async () => (isGroupChat(msg) ? quiet() : routeReply(msg, UNKNOWN)));
     })
-    .otherwise(async () => reply(msg, UNKNOWN));
+    .otherwise(async () => (isGroupChat(msg) ? quiet() : reply(msg, UNKNOWN)));
 }

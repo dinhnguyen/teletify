@@ -1,7 +1,9 @@
 import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInvite, createUserIfAbsent, getUser, listSeenChats } from '../src/db';
+import type { Env } from '../src/types';
 import { parseMessage } from '../src/update';
+import { handleWebhook } from '../src/webhook';
 import { resetDb } from './helpers';
 
 let calls: Array<{ url: string; payload: Record<string, unknown> }> = [];
@@ -17,6 +19,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function update(overrides: Record<string, unknown> = {}): unknown {
@@ -56,6 +59,17 @@ describe('parseMessage', () => {
 describe('webhook secret', () => {
   it('rejects a missing secret before parsing', async () => {
     const res = await post(update(), null);
+
+    expect(res.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('rejects malformed JSON without a secret before parsing', async () => {
+    const res = await SELF.fetch('http://example.com/webhook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not json',
+    });
 
     expect(res.status).toBe(401);
     expect(calls).toHaveLength(0);
@@ -132,5 +146,44 @@ describe('webhook handling', () => {
 
     expect((await listSeenChats(env.DB, 42)).map((c) => c.chatId)).toEqual(['-1001']);
     expect((await listSeenChats(env.DB, 43)).map((c) => c.chatId)).toEqual(['-1001']);
+  });
+
+  it('returns 200 when command handling throws', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const db = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === 'prepare') {
+          return (sql: string) => {
+            if (sql.includes('FROM users')) throw new Error('db down');
+            return target.prepare(sql);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }) as D1Database;
+    const broken: Env = {
+      DB: db,
+      TG_TOKEN: env.TG_TOKEN,
+      WEBHOOK_SECRET: env.WEBHOOK_SECRET,
+      ADMIN_ID: env.ADMIN_ID,
+    };
+
+    const res = await handleWebhook(
+      broken,
+      new Request('http://example.com/webhook', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-Telegram-Bot-Api-Secret-Token': 'test-secret',
+        },
+        body: JSON.stringify(update()),
+      }),
+      1000,
+      'http://example.com',
+    );
+
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(0);
+    expect(logged).toHaveBeenCalledOnce();
   });
 });

@@ -114,6 +114,34 @@ describe('/route set', () => {
     const badThread = await handleCommand(env, message({ text: '/route set backup -100:abc' }), 1000, ORIGIN);
     expect(badThread.replies[0].text)
       .toBe('Destination must look like -1001234567890 or -1001234567890:7.');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+  });
+
+  it('rejects commands with a missing label instead of throwing', async () => {
+    await activeUser();
+    const labelError = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
+
+    const here = await handleCommand(env, message({ text: '/route here' }), 1000, ORIGIN);
+    const set = await handleCommand(env, message({ text: '/route set' }), 1000, ORIGIN);
+    const del = await handleCommand(env, message({ text: '/route del' }), 1000, ORIGIN);
+    const rotate = await handleCommand(env, message({ text: '/route rotate' }), 1000, ORIGIN);
+
+    expect(here.replies[0].text).toBe(labelError);
+    expect(set.replies[0].text).toBe(labelError);
+    expect(del.replies[0].text).toBe(labelError);
+    expect(rotate.replies[0].text).toBe(labelError);
+  });
+
+  it('rejects a topic on the caller own DM and normalizes topic 0', async () => {
+    await activeUser();
+
+    const dmTopic = await handleCommand(env, message({ text: '/route set backup 42:7' }), 1000, ORIGIN);
+    expect(dmTopic.replies[0].text).toBe('A topic id is only valid for a group chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+
+    const zeroTopic = await handleCommand(env, message({ text: '/route set backup -100:0' }), 1000, ORIGIN);
+    expect(zeroTopic.replies[0].text).toMatch(TOKEN_RE);
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({ chatId: '-100', threadId: null });
   });
 
   it('creates a source at the destination with a token', async () => {
