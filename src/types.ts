@@ -42,6 +42,17 @@ export interface Outgoing {
   text: string;
 }
 
+export interface TelegramMessage {
+  messageId: number;
+  chatId: string;
+  chatType: string;
+  chatTitle: string | null;
+  threadId: number | null;
+  fromId: number;
+  fromFirstName: string;
+  text: string;
+}
+
 export interface CommandResult {
   replies: Outgoing[];
   deleteCommand: boolean;
