@@ -217,16 +217,18 @@ export async function handleCommand(
       return reply(msg, 'Activated. Create a source with /route here <label>.');
     })
     .with('/invite', async () => {
-      if (user?.role !== 'admin') return reply(msg, 'Admin only.');
+      const active = await requireActiveUser(env, msg.fromId);
+      if (!active || active.role !== 'admin') return routeReply(msg, 'Admin only.');
 
       const uses = positiveInt(parsed.args[0], 1);
       const days = positiveInt(parsed.args[1], 7);
       const code = generateCode();
       await createInvite(env.DB, code, uses, now + days * 86_400_000, msg.fromId);
 
-      return reply(
+      return routeReply(
         msg,
         `Invite code ${code}, ${uses} ${uses === 1 ? 'use' : 'uses'}, expires in ${days} ${days === 1 ? 'day' : 'days'}.`,
+        true,
       );
     })
     .with('/help', async () => reply(msg, HELP))

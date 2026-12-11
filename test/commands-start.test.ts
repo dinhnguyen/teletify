@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleCommand, parseCommand } from '../src/commands';
-import { createInvite, createUserIfAbsent, getUser } from '../src/db';
+import { createInvite, createUserIfAbsent, getUser, setUserActive } from '../src/db';
 import type { TelegramMessage } from '../src/types';
 import { resetDb } from './helpers';
 
@@ -69,6 +69,32 @@ describe('accounts and invites', () => {
 
     expect(result.replies[0].text).toBe('Admin only.');
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).toEqual({ n: 0 });
+  });
+
+  it('rejects an invite from a locked admin', async () => {
+    await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);
+    await setUserActive(env.DB, 100, 0);
+
+    const result = await handleCommand(env, message({ fromId: 100, text: '/invite' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('Admin only.');
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).toEqual({ n: 0 });
+  });
+
+  it('sends a group invite code to the admin DM and deletes the command', async () => {
+    await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);
+
+    const result = await handleCommand(
+      env,
+      message({ fromId: 100, chatId: '-1001', chatType: 'group', text: '/invite' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.deleteCommand).toBe(true);
+    expect(result.replies[0].chatId).toBe('100');
+    expect(result.replies[0].threadId).toBeNull();
+    expect(result.replies[0].text).toMatch(/^Invite code [A-Z0-9]{8}, 1 use, expires in 7 days\.$/);
   });
 
   it('redeems a code once and rejects reuse', async () => {
