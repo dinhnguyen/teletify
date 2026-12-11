@@ -7,13 +7,21 @@ export function truncateText(text: string, max = 4000): string {
   return out;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
 export function formatNotification(
   firstName: string,
   source: { label: string; chatId: string | null; userId: number },
   body: string,
+  html = false,
 ): string {
   const scope = source.chatId === String(source.userId) ? source.label : `${firstName}/${source.label}`;
-  return truncateText(`[${scope}] ${body}`);
+  return truncateText(`[${html ? escapeHtml(scope) : scope}] ${body}`);
 }
 
 export function formatAge(ms: number): string {

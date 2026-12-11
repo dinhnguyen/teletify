@@ -11,6 +11,7 @@ const UNKNOWN = 'Unknown command. Type /help for the list.';
 const NOT_ACTIVATED = 'Not activated. Use /start <code>.';
 const LABEL_ERROR = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
 const DEST_ERROR = 'Destination must look like -1001234567890 or -1001234567890:7.';
+const DEST_OWNER_ERROR = 'You can only route to your own DM or to a group chat.';
 const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const HELP = [
@@ -109,6 +110,9 @@ async function routeSet(
 
   const destination = parseDestination(rawDestination);
   if (!destination) return routeReply(msg, DEST_ERROR);
+  if (!destination.chatId.startsWith('-') && destination.chatId !== String(userId)) {
+    return routeReply(msg, DEST_OWNER_ERROR);
+  }
 
   const existing = await getSourceByLabel(env.DB, userId, label);
   if (existing) {

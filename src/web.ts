@@ -493,6 +493,9 @@ async function createFromForm(
     if (!/^-?\d+$/.test(values.chatId)) {
       return formPage(user, chats, values, DEST_ERROR, 400);
     }
+    if (!values.chatId.startsWith('-') && values.chatId !== String(user.userId)) {
+      return formPage(user, chats, values, 'You can only route to your own DM or to a group chat.', 400);
+    }
     if (thread === undefined) {
       return formPage(user, chats, values, 'Topic id must be a number.', 400);
     }

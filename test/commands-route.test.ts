@@ -137,6 +137,24 @@ describe('/route set', () => {
     expect(await getSourceByLabel(env.DB, 42, 'backup'))
       .toMatchObject({ chatId: '-200', threadId: 9, tokenHash: 'h1' });
   });
+
+  it('rejects another user private chat as the destination', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message({ text: '/route set backup 43' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toBe('You can only route to your own DM or to a group chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+  });
+
+  it('allows the caller own DM as the destination', async () => {
+    await activeUser();
+
+    const result = await handleCommand(env, message({ text: '/route set backup 42' }), 1000, ORIGIN);
+
+    expect(result.replies[0].text).toMatch(TOKEN_RE);
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({ chatId: '42' });
+  });
 });
 
 describe('/route list', () => {

@@ -24,7 +24,7 @@ export async function handleIngest(env: Env, request: Request, now: number): Pro
   const parseMode = mode === 'html' ? 'HTML' : null;
 
   const chatId = source.chatId;
-  const text = formatNotification(source.firstName, source, body);
+  const text = formatNotification(source.firstName, source, body, parseMode === 'HTML');
 
   let result = await sendMessage(env, chatId, source.threadId, text, parseMode);
   if (parseMode && result.status === 400 && result.description?.includes("can't parse entities")) {

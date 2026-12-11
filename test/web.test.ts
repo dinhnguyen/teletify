@@ -137,8 +137,28 @@ describe('source creation', () => {
     expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
   });
 
-  it('creates an unrouted source with mode later', async () => {
+  it('rejects another user private chat as a manual destination', async () => {
     await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createUserIfAbsent(env.DB, 43, 'Other', 'user', 0);
+    const cookie = await login();
+
+    const res = await post(cookie, '/sources/new', {
+      label: 'spam', mode: 'manual', chat_id: '43',
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('You can only route to your own DM or to a group chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'spam')).toBeNull();
+
+    telegram.push({ status: 200, body: { ok: true, result: { type: 'private' } } });
+    const own = await post(cookie, '/sources/new', {
+      label: 'spam', mode: 'manual', chat_id: '42',
+    });
+    expect(own.status).toBe(200);
+    expect(await getSourceByLabel(env.DB, 42, 'spam')).toMatchObject({ chatId: '42' });
+  });
+
+  it('creates an unrouted source with mode later', async () => {    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
     const cookie = await login();
 
     const res = await post(cookie, '/sources/new', { label: 'alerts', mode: 'later' });

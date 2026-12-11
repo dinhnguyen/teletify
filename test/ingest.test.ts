@@ -163,6 +163,20 @@ describe('telegram delivery', () => {
     });
   });
 
+  it('escapes the prefix when sending HTML', async () => {
+    const token = generateToken();
+    await createUserIfAbsent(env.DB, 42, '<b>Hung</b>', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: await hashToken(token), chatId: '-100', threadId: null, createdAt: 0,
+    });
+    mockSend(200, { ok: true });
+
+    const res = await handleIngest(env, request(token, '<i>hi</i>', { 'X-Parse-Mode': 'HTML' }), 1000);
+
+    expect(res.status).toBe(200);
+    expect(calls[0].text).toBe('[&lt;b&gt;Hung&lt;/b&gt;/backup] <i>hi</i>');
+  });
+
   it('passes HTML parse mode and the topic', async () => {
     const token = await seed('-100', 7);
     mockSend(200, { ok: true });
