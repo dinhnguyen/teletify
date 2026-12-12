@@ -3,6 +3,10 @@
   "name": "teletify",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-22",
+  "routes": [
+    { "pattern": "teletify.dinhnn.com", "custom_domain": true }
+  ],
+  "workers_dev": false,
   "d1_databases": [
     {
       "binding": "DB",

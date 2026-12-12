@@ -162,7 +162,7 @@ Install dependencies once, then point the client at the server:
       "command": "/absolute/path/to/teletify/node_modules/.bin/tsx",
       "args": ["/absolute/path/to/teletify/mcp/server.ts"],
       "env": {
-        "TELETIFY_URL": "https://teletify.<your-subdomain>.workers.dev",
+        "TELETIFY_URL": "https://teletify.dinhnn.com",
         "TELETIFY_TOKEN": "${TELETIFY_TOKEN}"
       }
     }
