@@ -262,6 +262,15 @@ describe('rotate and delete', () => {
 });
 
 describe('admin', () => {
+  it('shows the admin link without a mobile-only class', async () => {
+    await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);
+
+    const adminCookie = await login(100);
+    const page = await get(adminCookie, '/');
+
+    expect(await page.text()).toContain('<a href="/admin">Admin</a>');
+  });
+
   it('rejects non-admins and lets admins invite and lock', async () => {
     await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
     await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);

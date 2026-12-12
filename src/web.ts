@@ -184,7 +184,6 @@ const STYLES = `
     .sheet { padding: 20px; }
     .nav { height: 64px; }
     .nav-links { gap: 14px; }
-    .nav-links a.hide-sm { display: none; }
     table, thead, tbody, tr, td, th { display: block; }
     thead { display: none; }
     tr { border-bottom: 1px solid var(--hairline); padding: 14px 0; }
@@ -209,7 +208,7 @@ function page(title: string, user: User | null, body: string, status = 200): Res
   const links = user
     ? [
       '<a href="/">Sources</a>',
-      user.role === 'admin' ? '<a class="hide-sm" href="/admin">Admin</a>' : '',
+      user.role === 'admin' ? '<a href="/admin">Admin</a>' : '',
       '<form method="post" action="/logout"><button class="link-btn" type="submit">Sign out</button></form>',
     ].join('')
     : '';
