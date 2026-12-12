@@ -5,6 +5,7 @@ Send text from any job, script, or service to a Telegram chat. One Worker, one D
 A source posts to `POST /ingest` with its token. The Worker checks the token hash, adds a `[label]` prefix, and sends the message to the source's Telegram destination. About ten people share one bot; each person sees only their own sources and destinations.
 
 - Caller guide: [docs/integration.md](docs/integration.md)
+- AI integration guide: [docs/ai-integration.md](docs/ai-integration.md)
 - Product spec: [docs/prd.md](docs/prd.md)
 - Usage flows: [docs/flows.md](docs/flows.md)
 
