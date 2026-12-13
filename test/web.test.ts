@@ -282,7 +282,14 @@ describe('admin', () => {
     const page = await get(adminCookie, '/admin');
     expect(page.status).toBe(200);
     expect(page.headers.get('Cache-Control')).toBe('no-store');
-    expect(await page.text()).toContain('Invite a user');
+
+    const html = await page.text();
+    expect(html).toContain('Invite a user');
+    expect(html).toContain('class="form-row form-row-end"');
+    expect(html).toContain('data-label="Telegram id"');
+    expect(html).toContain('data-label="Role"');
+    expect(html).not.toContain('style="align-items:flex-end"');
+    expect(html).not.toContain('max-width:150px');
 
     const invite = await post(adminCookie, '/admin/invite', { uses: '2', days: '3' });
     expect(invite.status).toBe(200);

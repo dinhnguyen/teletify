@@ -144,6 +144,8 @@ const STYLES = `
   input:focus, select:focus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
   .form-row { display: flex; gap: 16px; }
   .form-row .field { flex: 1; }
+  .form-row-end { align-items: flex-end; }
+  .field-narrow { margin-bottom: 0; max-width: 150px; }
   .choices { border-radius: var(--radius-input); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.11); overflow: hidden; }
   .choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; background: var(--surface); }
   .choice + .choice { border-top: 1px solid var(--hairline); }
@@ -189,9 +191,21 @@ const STYLES = `
     tr { border-bottom: 1px solid var(--hairline); padding: 14px 0; }
     tr:last-child { border-bottom: 0; }
     td { border: 0; padding: 2px 0; }
+    td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 12.19px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    td.row-actions::before { display: none; }
     .row-actions { text-align: left; margin-top: 8px; }
     .row-actions a, .row-actions .link-btn { margin: 0 16px 0 0; }
-    .form-row { flex-direction: column; gap: 0; }
+    .form-row { flex-direction: column; gap: 16px; }
+    .form-row-end { align-items: stretch; }
+    .form-row .btn { width: 100%; }
+    .field-narrow { max-width: none; }
   }
 `;
 
@@ -588,10 +602,10 @@ async function adminPage(
         </form>`;
 
     return `<tr>
-      <td class="label">${escapeHtml(u.firstName)}</td>
-      <td class="dest mono">${u.userId}</td>
-      <td><span class="pill ${u.role === 'admin' ? 'pill-admin' : 'pill-user'}">${u.role}</span></td>
-      <td>${u.active === 1 ? '<span class="status ok"><span class="dot"></span>active</span>' : '<span class="pill pill-locked">locked</span>'}</td>
+      <td class="label" data-label="Name">${escapeHtml(u.firstName)}</td>
+      <td class="dest mono" data-label="Telegram id">${u.userId}</td>
+      <td data-label="Role"><span class="pill ${u.role === 'admin' ? 'pill-admin' : 'pill-user'}">${u.role}</span></td>
+      <td data-label="Status">${u.active === 1 ? '<span class="status ok"><span class="dot"></span>active</span>' : '<span class="pill pill-locked">locked</span>'}</td>
       <td class="row-actions">${action}</td>
     </tr>`;
   });
@@ -600,13 +614,13 @@ async function adminPage(
     <h1>Invite a user</h1>
     <p class="sub">Share the code. The new user sends <span class="mono">/start &lt;code&gt;</span> to the bot in a private chat.</p>
 
-    <div class="sheet" style="padding:24px 30px">
-      <form method="post" action="/admin/invite" class="form-row" style="align-items:flex-end">
-        <div class="field" style="margin-bottom:0;max-width:150px">
+    <div class="sheet">
+      <form method="post" action="/admin/invite" class="form-row form-row-end">
+        <div class="field field-narrow">
           <label for="uses">Uses</label>
           <input id="uses" name="uses" type="number" value="1" min="1">
         </div>
-        <div class="field" style="margin-bottom:0;max-width:150px">
+        <div class="field field-narrow">
           <label for="days">Valid days</label>
           <input id="days" name="days" type="number" value="7" min="1">
         </div>
