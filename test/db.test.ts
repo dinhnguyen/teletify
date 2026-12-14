@@ -2,9 +2,9 @@ import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import {
-  consumeInvite, createInvite, createSource, createUserIfAbsent,
-  findSourceByToken, getUser, listSeenChats, listSources, recordSeenChat,
-  rotateSource, setSourceDestination, setUserActive,
+  consumeInvite, createInvite, createLoginToken, createSession, createSource, createUserIfAbsent,
+  deleteExpiredAuth, findSourceByToken, getSession, getUser, listSeenChats, listSources,
+  recordSeenChat, rotateSource, setSourceDestination, setUserActive,
 } from '../src/db';
 
 beforeEach(resetDb);
@@ -77,5 +77,21 @@ describe('seen chats', () => {
     const chats = await listSeenChats(env.DB, 42);
     expect(chats).toHaveLength(1);
     expect(chats[0]).toMatchObject({ chatId: '-100', title: 'Backup crew renamed' });
+  });
+});
+
+describe('auth cleanup', () => {
+  it('deletes expired login tokens and sessions', async () => {
+    await createLoginToken(env.DB, 'old-token', 42, 500);
+    await createLoginToken(env.DB, 'live-token', 42, 2000);
+    await createSession(env.DB, 'old-session', 42, 500);
+    await createSession(env.DB, 'live-session', 42, 2000);
+
+    await deleteExpiredAuth(env.DB, 1000);
+
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM login_tokens').first()).toEqual({ n: 1 });
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).toEqual({ n: 1 });
+    expect(await getSession(env.DB, 'old-session', 1000)).toBeNull();
+    expect(await getSession(env.DB, 'live-session', 1000)).toBe(42);
   });
 });

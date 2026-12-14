@@ -1,3 +1,4 @@
+import { deleteExpiredAuth } from './db';
 import { handleIngest } from './ingest';
 import type { Env } from './types';
 import { handleWeb } from './web';
@@ -18,5 +19,9 @@ export default {
       return handleWebhook(env, request, now, url.origin);
     }
     return handleWeb(env, request, url, now);
+  },
+
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    await deleteExpiredAuth(env.DB, Date.now());
   },
 } satisfies ExportedHandler<Env>;

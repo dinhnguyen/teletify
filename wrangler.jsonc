@@ -7,6 +7,9 @@
     { "pattern": "teletify.dinhnn.com", "custom_domain": true }
   ],
   "workers_dev": false,
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  },
   "d1_databases": [
     {
       "binding": "DB",

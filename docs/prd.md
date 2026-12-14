@@ -17,7 +17,7 @@ Out of scope: file sending, a retry queue inside the Worker, multiple Telegram b
 At first only the server owner used the system. It later opened to about 10 people sharing one bot. The Linux server runs scheduled background jobs (cron), including backups and CV processing. Today there is no way to get job results or events from other services on a phone short of reading logs.
 
 - One admin manages accounts. About 10 users, each with a few sources; one group can receive messages from several people.
-- New users join with an invite code the admin creates from a Telegram command.
+- New users join with an invite code the admin creates from Telegram or the web admin page. The web page also returns a copyable guide link.
 - Each user can only view and edit their own sources. The admin cannot read or edit other users' sources; the admin only manages accounts and invite codes. This is stated in the user guide.
 - Users must press Start before receiving messages or using commands.
 - Some groups have Topics enabled.
@@ -72,8 +72,8 @@ cv | 3 hours ago | error 502
 
 ## Functional requirements: web UI
 
-- The Worker serves a page for the signed-in user to view sources, create sources, rotate tokens, delete sources, and view status. The admin also gets a page to create invite codes and lock users.
-- Creating a source asks for a label and a destination. The destination is one of: a chat the bot has seen (recorded per user), a chat id typed by hand (checked with `getChat`), or "set later in Telegram". Changing a destination later uses the bot commands.
+- The Worker serves a page for the signed-in user to view sources, create sources, edit destinations, send a test message, rotate tokens, delete sources, and view status. The admin also gets a page to create invite codes and lock users.
+- Creating a source asks for a label and a destination. The destination is one of: a chat the bot has seen (recorded per user), a chat id typed by hand (checked with `getChat`), or "set later in Telegram". The web UI can change or clear a destination later, and the bot commands remain available.
 - A source can target only its owner's private chat or a group/channel (a negative chat id). A hand-typed or `/route set` destination that is another person's private chat is rejected, so one user cannot post into another user's DM.
 - The token is shown exactly once, in the response to the create or rotate request, on a page served with `Cache-Control: no-store`. It is never shown again afterward.
 - Sign in with `/login` in the bot's private chat: the bot sends a one-time link that expires in 5 minutes. The link becomes a session cookie `HttpOnly`, `Secure`, valid for 7 days.

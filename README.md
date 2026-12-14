@@ -83,7 +83,7 @@ npm run dev
 
 1. Send `/login` to the bot in a private chat. Open the one-time link; it expires in five minutes and the session lasts seven days.
 2. Create a source at `/sources/new`. Pick a destination the bot has seen, paste a chat id for a group the bot is in, or choose "Set later in Telegram".
-3. Copy the token from the response. It is shown only once. If it is lost, rotate the source and update the caller. The message has Copy and Delete buttons; Delete removes it from the chat.
+3. Copy the token from the response. It is shown only once. If it is lost, rotate the source and update the caller. The message has Copy and Delete buttons; Delete removes it from the chat. The dashboard can send a test message and edit a source destination without changing the token.
 4. Send a message to the source:
 
    ```sh

@@ -28,6 +28,8 @@ Backup finished in 42s, 3 files uploaded.
 - Messages are truncated at 4000 characters. Telegram rejects anything over 4096.
 - Plain text is the default. Send `X-Parse-Mode: HTML` to enable bold, code blocks, and links. See [Formatting with HTML](#formatting-with-html).
 - An empty or whitespace-only body returns `400`.
+- The body is limited to 64 KB. A larger request returns `413 {"error":"too_large"}`.
+- Only `POST` is accepted. Other methods return `405 {"error":"method"}`.
 
 ## Formatting with HTML
 
@@ -61,7 +63,9 @@ Supported tags: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<a hre
 | 400 | `{"error":"empty"}` | Empty body | No, fix the call |
 | 400 | `{"error":"parse_mode"}` | Unsupported `X-Parse-Mode` value | No, use `HTML` or omit it |
 | 401 | `{"error":"unauthorized"}` | Missing, unknown, revoked token, or locked user | No, fix the token |
+| 405 | `{"error":"method"}` | Method is not `POST` | No, use `POST` |
 | 409 | `{"error":"not_routed"}` | The source has no destination | No, route it in Telegram |
+| 413 | `{"error":"too_large"}` | Body is over 64 KB | No, send less text |
 | 502 | `{"error":"telegram","code":429}` | Telegram rejected the message | Yes, with backoff |
 
 - There is no queue. A `502` means the message was not delivered. Retry on network errors and 5xx only.
@@ -218,6 +222,8 @@ Teletify itself has one webhook: Telegram calls `POST /webhook` with the `X-Tele
 | Body | Raw UTF-8 text |
 | Formatting | Omit `X-Parse-Mode` for plain text, send `HTML` for markup |
 | Max length | 4000 characters, truncated |
+| Max body | 64 KB |
+| Method | `POST` only |
 | Success | `200 {"ok":true}` |
 | Telegram failure | `502 {"error":"telegram","code":N}` |
 | No destination | `409 {"error":"not_routed"}` |

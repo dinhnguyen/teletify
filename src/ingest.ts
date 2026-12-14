@@ -4,11 +4,17 @@ import { formatNotification } from './format';
 import { sendMessage } from './telegram';
 import type { Env } from './types';
 
-function json(body: unknown, status: number): Response {
-  return Response.json(body, { status });
+const MAX_BODY_BYTES = 64 * 1024;
+
+function json(body: unknown, status: number, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers });
 }
 
 export async function handleIngest(env: Env, request: Request, now: number): Promise<Response> {
+  if (request.method !== 'POST') {
+    return json({ error: 'method' }, 405, { Allow: 'POST' });
+  }
+
   const token = request.headers.get('X-Source-Token');
   if (!token) return json({ error: 'unauthorized' }, 401);
 
@@ -16,7 +22,15 @@ export async function handleIngest(env: Env, request: Request, now: number): Pro
   if (!source) return json({ error: 'unauthorized' }, 401);
   if (source.chatId === null) return json({ error: 'not_routed' }, 409);
 
+  const length = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+    return json({ error: 'too_large' }, 413);
+  }
+
   const body = await request.text();
+  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+    return json({ error: 'too_large' }, 413);
+  }
   if (!body.trim()) return json({ error: 'empty' }, 400);
 
   const mode = (request.headers.get('X-Parse-Mode') ?? 'plain').toLowerCase();

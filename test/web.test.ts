@@ -87,6 +87,10 @@ describe('login', () => {
     const dashboard = await get(`sid=${sid}`, '/');
     expect(dashboard.status).toBe(200);
     expect(dashboard.headers.get('Cache-Control')).toBe('no-store');
+    expect(dashboard.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(dashboard.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(dashboard.headers.get('X-Robots-Tag')).toContain('noindex');
+    expect(dashboard.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
     expect(await dashboard.text()).toContain('Your sources');
 
     const reuse = await post(null, '/login', { t: id });
@@ -261,6 +265,83 @@ describe('rotate and delete', () => {
   });
 });
 
+describe('test send', () => {
+  it('sends a test message and records the result', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '42', threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+    telegram.push({ status: 200, body: { ok: true, result: { message_id: 1 } } });
+
+    const res = await post(cookie, '/test', { label: 'backup' });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/?test=ok');
+    expect(telegramUrls[0]).toBe('https://api.telegram.org/bottest-token/sendMessage');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({ lastOk: 1, lastCode: 200 });
+  });
+
+  it('rejects an unrouted source', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: null, threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+
+    const res = await post(cookie, '/test', { label: 'backup' });
+
+    expect(res.status).toBe(409);
+    expect(telegram).toHaveLength(0);
+  });
+});
+
+describe('edit destination', () => {
+  it('shows the current destination and updates it', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-1001', 0, 'Mine', 'group', 1);
+    await recordSeenChat(env.DB, 42, '-2002', 7, 'Other', 'supergroup', 2);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-1001', threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+
+    const page = await get(cookie, '/sources/edit?label=backup');
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('Edit destination');
+    expect(html).toContain('name="label" value="backup"');
+    expect(html).toContain('Mine');
+
+    const res = await post(cookie, '/sources/edit', {
+      label: 'backup', mode: 'seen', seen: '-2002:7',
+    });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/?edit=ok');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({
+      chatId: '-2002',
+      threadId: 7,
+    });
+  });
+
+  it('clears a destination with later', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: 'h1', chatId: '-100', threadId: null, createdAt: 0,
+    });
+    const cookie = await login();
+
+    const res = await post(cookie, '/sources/edit', { label: 'backup', mode: 'later' });
+
+    expect(res.status).toBe(303);
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toMatchObject({
+      chatId: null,
+      threadId: null,
+    });
+  });
+});
+
 describe('admin', () => {
   it('shows the admin link without a mobile-only class', async () => {
     await createUserIfAbsent(env.DB, 100, 'Admin', 'admin', 0);
@@ -286,14 +367,23 @@ describe('admin', () => {
     const html = await page.text();
     expect(html).toContain('Invite a user');
     expect(html).toContain('class="form-row form-row-end"');
+    expect(html).toContain('class="admin-users"');
+    expect(html).toContain('user-role');
+    expect(html).toContain('<span class="micro">Name</span>');
+    expect(html).toContain('<span class="micro">Telegram id</span>');
     expect(html).toContain('data-label="Telegram id"');
     expect(html).toContain('data-label="Role"');
     expect(html).not.toContain('style="align-items:flex-end"');
     expect(html).not.toContain('max-width:150px');
 
+    telegram.push({ status: 200, body: { ok: true, result: { username: 'TeletifyBot' } } });
     const invite = await post(adminCookie, '/admin/invite', { uses: '2', days: '3' });
     expect(invite.status).toBe(200);
-    expect(await invite.text()).toMatch(/Invite code [A-Z0-9]{8}/);
+    const inviteHtml = await invite.text();
+    expect(inviteHtml).toMatch(/Invite code <span class="mono">[A-Z0-9]{8}<\/span>/);
+    expect(inviteHtml).toContain('/guide?code=');
+    expect(inviteHtml).toContain('bot=TeletifyBot');
+    expect(inviteHtml).toContain('Copy guide link');
     expect(await env.DB.prepare('SELECT uses_left, expires_at FROM invites').first())
       .toMatchObject({ uses_left: 2 });
 

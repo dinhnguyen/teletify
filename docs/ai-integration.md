@@ -38,6 +38,8 @@ Rules:
 - Omit `X-Parse-Mode` for plain text. Send `HTML` only when the body contains Telegram HTML.
 - The Worker truncates the final message at 4000 characters, including the prefix.
 - Empty or whitespace-only bodies return `400 {"error":"empty"}`.
+- Bodies are limited to 64 KB. Larger requests return `413 {"error":"too_large"}`.
+- Only `POST` is accepted. Other methods return `405 {"error":"method"}`.
 
 ## HTML mode
 
@@ -69,14 +71,16 @@ Supported tags: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<a hre
 | 400 | `{"error":"empty"}` | Empty body | Fix the call |
 | 400 | `{"error":"parse_mode"}` | Unsupported `X-Parse-Mode` value | Use `HTML` or omit the header |
 | 401 | `{"error":"unauthorized"}` | Missing, unknown, revoked, or locked token | Fix or rotate the token |
+| 405 | `{"error":"method"}` | Method is not `POST` | Use `POST` |
 | 409 | `{"error":"not_routed"}` | The source has no destination | Route it in Telegram, then retry |
+| 413 | `{"error":"too_large"}` | Body is over 64 KB | Send less text |
 | 502 | `{"error":"telegram","code":N}` | Telegram rejected the message | Retry only when `code` is 429 or 5xx |
 
 `code` in a `502` is Telegram's status, not Teletify's. There is no queue: a `502` means the message was not delivered.
 
 ## Retry rules
 
-- Do not retry `400`, `401`, or `409`. Fix the request or the source first.
+- Do not retry `400`, `401`, `405`, `409`, or `413`. Fix the request or the source first.
 - Retry network errors and HTTP `5xx` only, with a bounded backoff.
 - A `502` whose `code` is a `4xx` is a permanent Telegram rejection. Do not retry it.
 - A retry can duplicate a message if the first call reached Telegram but the response was lost. Add a short dedupe window if duplicates matter.
@@ -183,7 +187,7 @@ Contract:
 Do not hardcode the token. Do not put it in a URL or log it. Do not add a [label]
 prefix; the server does that. The server truncates at 4000 characters.
 
-Treat 200 {"ok":true} as success. Do not retry 400, 401, or 409. Retry network
+Treat 200 {"ok":true} as success. Do not retry 400, 401, 405, 409, or 413. Retry network
 errors and 5xx with bounded backoff. For 502, the "code" field is Telegram's
 status; do not retry a 502 whose code is 4xx.
 

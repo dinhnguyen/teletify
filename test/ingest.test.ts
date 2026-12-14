@@ -83,6 +83,24 @@ describe('authentication and routing', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('rejects a non-POST request', async () => {
+    const res = await handleIngest(env, new Request('http://example.com/ingest', { method: 'GET' }), 1000);
+
+    expect(res.status).toBe(405);
+    expect(res.headers.get('Allow')).toBe('POST');
+    expect(await res.json()).toEqual({ error: 'method' });
+  });
+
+  it('rejects a body over 64 KB', async () => {
+    const token = await seed();
+
+    const res = await handleIngest(env, request(token, 'a'.repeat(65_537)), 1000);
+
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: 'too_large' });
+    expect(calls).toHaveLength(0);
+  });
+
   it('rejects an unknown token', async () => {
     const res = await handleIngest(env, request('src_unknown'), 1000);
 

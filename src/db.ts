@@ -160,7 +160,7 @@ export async function setSourceDestination(
   db: D1Database,
   userId: number,
   label: string,
-  chatId: string,
+  chatId: string | null,
   threadId: number | null,
 ): Promise<boolean> {
   const result = await db
@@ -297,4 +297,11 @@ export async function getSession(db: D1Database, id: string, now: number): Promi
 
 export async function deleteSession(db: D1Database, id: string): Promise<void> {
   await db.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run();
+}
+
+export async function deleteExpiredAuth(db: D1Database, now: number): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM login_tokens WHERE expires_at <= ?').bind(now),
+    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now),
+  ]);
 }
