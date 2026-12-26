@@ -27,6 +27,11 @@ afterEach(() => {
   expect(telegram).toHaveLength(0);
 });
 
+function allowPosting(): void {
+  telegram.push({ status: 200, body: { ok: true, result: { type: 'supergroup' } } });
+  telegram.push({ status: 200, body: { ok: true, result: { status: 'member' } } });
+}
+
 async function login(userId = 42): Promise<string> {
   const id = generateId();
   await createLoginToken(env.DB, id, userId, 9_999_999_999_999);
@@ -114,6 +119,7 @@ describe('source creation', () => {
     await recordSeenChat(env.DB, 42, '-1001', 12, 'Backup crew', 'supergroup', 1);
     const cookie = await login();
 
+    allowPosting();
     const res = await post(cookie, '/sources/new', { label: 'backup', mode: 'seen', seen: '-1001:12' });
 
     expect(res.status).toBe(200);
@@ -151,7 +157,7 @@ describe('source creation', () => {
     });
 
     expect(bad.status).toBe(400);
-    expect(await bad.text()).toContain('You and the bot must both be in that chat.');
+    expect(await bad.text()).toContain('The bot must be in that chat and you must be able to post there.');
     expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
 
     telegram.push({ status: 200, body: { ok: true, result: { title: 'Private crew', type: 'supergroup' } } });
@@ -163,6 +169,35 @@ describe('source creation', () => {
     expect(outsider.status).toBe(400);
     expect(await outsider.text()).not.toContain('Private crew');
     expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
+  });
+
+  it('rejects a seen chat the user can no longer post in', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-1001', 0, 'Crew', 'supergroup', Date.now());
+    const cookie = await login();
+
+    telegram.push({ status: 200, body: { ok: true, result: { type: 'supergroup' } } });
+    telegram.push({ status: 200, body: { ok: true, result: { status: 'left' } } });
+    const res = await post(cookie, '/sources/new', { label: 'backup', mode: 'seen', seen: '-1001:0' });
+
+    expect(res.status).toBe(400);
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+  });
+
+  it('does not extend recent activity when a hidden member list is accepted', async () => {
+    const seenAt = Date.now() - 86_400_000;
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-1001', 0, 'Crew', 'supergroup', seenAt);
+    const cookie = await login();
+
+    telegram.push({ status: 200, body: { ok: true, result: { title: 'Crew', type: 'supergroup' } } });
+    telegram.push({ status: 400, body: { ok: false, description: 'Bad Request: member list is inaccessible' } });
+    const res = await post(cookie, '/sources/new', {
+      label: 'backup', mode: 'manual', chat_id: '-1001', thread_id: '7',
+    });
+
+    expect(res.status).toBe(200);
+    expect(await env.DB.prepare('SELECT MAX(updated_at) AS at FROM seen_chats').first()).toEqual({ at: seenAt });
   });
 
   it('rejects another user private chat as a manual destination', async () => {
@@ -332,6 +367,7 @@ describe('edit destination', () => {
     expect(html).toContain('name="label" value="backup"');
     expect(html).toContain('Mine');
 
+    allowPosting();
     const res = await post(cookie, '/sources/edit', {
       label: 'backup', mode: 'seen', seen: '-2002:7',
     });

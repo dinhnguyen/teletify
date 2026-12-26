@@ -237,6 +237,14 @@ export async function recordSeenChat(
     .run();
 }
 
+export async function lastSeenAt(db: D1Database, userId: number, chatId: string): Promise<number | null> {
+  const row = await db
+    .prepare('SELECT MAX(updated_at) AS at FROM seen_chats WHERE user_id = ? AND chat_id = ?')
+    .bind(userId, chatId)
+    .first<{ at: number | null }>();
+  return row?.at ?? null;
+}
+
 export async function deleteOrphanSeenChats(db: D1Database): Promise<void> {
   await db.prepare('DELETE FROM seen_chats WHERE user_id NOT IN (SELECT user_id FROM users)').run();
 }

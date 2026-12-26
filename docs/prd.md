@@ -47,7 +47,7 @@ Every source sends `POST /ingest` with its own token. The Worker hashes the toke
 ## Functional requirements: Telegram commands and source management
 
 - `/route here <label>`: sent in the chat or topic that should receive messages. Creates the source with `chat_id` and `message_thread_id` from the command message and returns a token. If the label already exists and has no destination, it binds the existing source instead and issues no new token. If the label is routed elsewhere, it reports that the label already exists.
-- `/route set <label> <chat_id>[:thread_id]`: creates the source at that destination, or moves an existing source there. Moving keeps the token. The chat must be the sender's own DM or a group/channel the sender belongs to.
+- `/route set <label> <chat_id>[:thread_id]`: creates the source at that destination, or moves an existing source there. Moving keeps the token. The chat must be the sender's own DM or a group/channel the sender can post in.
 - `/id`: replies with the current `chat_id` and topic id, for the manual path.
 - `/route del <label>`: deletes the source and revokes its token.
 - `/route rotate <label>`: issues a new token, the old one stops working immediately, destination and status are kept. The web UI offers the same action.
@@ -74,7 +74,7 @@ cv | 3 hours ago | error 403: Forbidden: bot was kicked from the group chat
 
 - The Worker serves a page for the signed-in user to view sources, create sources, edit destinations, send a test message, rotate tokens, delete sources, and view status. The admin also gets a page to create invite codes and lock users.
 - Creating a source asks for a label and a destination. The destination is one of: a chat the bot has seen (recorded per user), a chat id typed by hand (checked with `getChat`), or "set later in Telegram". The web UI can change or clear a destination later, and the bot commands remain available.
-- A source can target only its owner's private chat or a group/channel (a negative chat id). A hand-typed or `/route set` destination that is another person's private chat is rejected, so one user cannot post into another user's DM. For a group or channel, the Worker checks with `getChatMember` that the user belongs to it; if Telegram cannot answer, the chat must already be in the user's `seen_chats`.
+- A source can target only its owner's private chat or a group/channel (a negative chat id). A hand-typed or `/route set` destination that is another person's private chat is rejected, so one user cannot post into another user's DM. For a group or channel, the Worker checks with `getChat` and `getChatMember` that the user can post there: channels need an owner or an admin with post rights, and muted members are rejected. If a group hides its member list, the user must have sent a message the bot saw there in the last 7 days. Any other Telegram error rejects the destination. The check runs when a destination is set, not on every send.
 - The token is shown exactly once, in the response to the create or rotate request, on a page served with `Cache-Control: no-store`. It is never shown again afterward.
 - Sign in with `/login` in the bot's private chat: the bot sends a one-time link that expires in 5 minutes. The link becomes a session cookie `HttpOnly`, `Secure`, valid for 7 days.
 - There is no password login.

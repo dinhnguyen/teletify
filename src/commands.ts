@@ -4,7 +4,7 @@ import {
   consumeInvite, createInvite, createLoginToken, createSource, createUserIfAbsent, deleteSource,
   getSourceByLabel, getUser, listSources, restoreTokenHash, rotateSource, setSourceDestination,
 } from './db';
-import { CHAT_ACCESS_ERROR, isInChat } from './destination';
+import { CHAT_ACCESS_ERROR, checkPostAccess } from './destination';
 import { formatAge } from './format';
 import { getMe } from './telegram';
 import type { CommandResult, Env, TelegramMessage, User } from './types';
@@ -146,7 +146,7 @@ async function routeSet(
   if (
     destination.chatId.startsWith('-') &&
     destination.chatId !== msg.chatId &&
-    !(await isInChat(env, userId, destination.chatId))
+    !(await checkPostAccess(env, userId, destination.chatId, now))
   ) {
     return routeReply(msg, CHAT_ACCESS_ERROR);
   }

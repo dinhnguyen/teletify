@@ -36,6 +36,19 @@ export interface SeenChat {
   type: string;
 }
 
+export interface ChatInfo {
+  title?: string;
+  type?: string;
+  permissions?: { can_send_messages?: boolean };
+}
+
+export interface ChatMember {
+  status?: string;
+  is_member?: boolean;
+  can_send_messages?: boolean;
+  can_post_messages?: boolean;
+}
+
 export interface Outgoing {
   chatId: string;
   threadId: number | null;

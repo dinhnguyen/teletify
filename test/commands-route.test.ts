@@ -12,12 +12,20 @@ import { resetDb } from './helpers';
 const ORIGIN = 'http://example.com';
 const TOKEN_RE = /^Source (\w+) created\.\nToken: (src_[A-Za-z0-9]{32})\nShown only once\.$/;
 
+const NOW = 1_000_000_000;
+const ACCESS_ERROR = 'The bot must be in that chat and you must be able to post there. For a group, send /id there first, then try again.';
+
+let chat: { status: number; body: unknown };
 let member: { status: number; body: unknown };
 
 beforeEach(async () => {
   await resetDb();
+  chat = { status: 200, body: { ok: true, result: { type: 'supergroup' } } };
   member = { status: 200, body: { ok: true, result: { status: 'member' } } };
-  vi.stubGlobal('fetch', async () => Response.json(member.body, { status: member.status }));
+  vi.stubGlobal('fetch', async (input: unknown) => {
+    const next = String(input).endsWith('/getChat') ? chat : member;
+    return Response.json(next.body, { status: next.status });
+  });
 });
 
 afterEach(() => {
@@ -193,30 +201,70 @@ describe('/route set', () => {
   });
 
   it.each([
-    { status: 'left' },
-    { status: 'kicked' },
-    { status: 'restricted', is_member: false },
-  ])('rejects a group the caller is not in: %o', async (result) => {
+    ['a user who left', 'supergroup', { status: 'left' }],
+    ['a banned user', 'supergroup', { status: 'kicked' }],
+    ['a restricted user outside the group', 'supergroup', { status: 'restricted', is_member: false, can_send_messages: true }],
+    ['a muted member', 'supergroup', { status: 'restricted', is_member: true, can_send_messages: false }],
+    ['a channel subscriber', 'channel', { status: 'member' }],
+    ['a channel admin without post rights', 'channel', { status: 'administrator', can_post_messages: false }],
+  ])('rejects %s', async (_name, type, result) => {
     await activeUser();
-    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', 1);
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', type, NOW);
+    chat = { status: 200, body: { ok: true, result: { type } } };
     member = { status: 200, body: { ok: true, result } };
 
-    const res = await handleCommand(env, message({ text: '/route set backup -100' }), 1000, ORIGIN);
+    const res = await handleCommand(env, message({ text: '/route set backup -100' }), NOW, ORIGIN);
 
-    expect(res.replies[0].text).toBe('You and the bot must both be in that chat.');
+    expect(res.replies[0].text).toBe(ACCESS_ERROR);
     expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
   });
 
-  it('falls back to seen chats when Telegram cannot check membership', async () => {
+  it.each([
+    ['a group admin', 'group', { status: 'administrator' }],
+    ['a restricted member who can write', 'supergroup', { status: 'restricted', is_member: true, can_send_messages: true }],
+    ['a channel owner', 'channel', { status: 'creator' }],
+    ['a channel admin with post rights', 'channel', { status: 'administrator', can_post_messages: true }],
+  ])('accepts %s', async (_name, type, result) => {
+    await activeUser();
+    chat = { status: 200, body: { ok: true, result: { type } } };
+    member = { status: 200, body: { ok: true, result } };
+
+    const res = await handleCommand(env, message({ text: '/route set backup -100' }), NOW, ORIGIN);
+
+    expect(res.replies[0].text).toMatch(TOKEN_RE);
+  });
+
+  it('rejects a member of a group where only admins can write', async () => {
+    await activeUser();
+    chat = { status: 200, body: { ok: true, result: { type: 'supergroup', permissions: { can_send_messages: false } } } };
+
+    const res = await handleCommand(env, message({ text: '/route set backup -100' }), NOW, ORIGIN);
+
+    expect(res.replies[0].text).toBe(ACCESS_ERROR);
+  });
+
+  it('accepts only recent activity when the member list is hidden', async () => {
     await activeUser();
     member = { status: 400, body: { ok: false, description: 'Bad Request: member list is inaccessible' } };
+    const set = () => handleCommand(env, message({ text: '/route set backup -100' }), NOW, ORIGIN);
 
-    const unseen = await handleCommand(env, message({ text: '/route set backup -100' }), 1000, ORIGIN);
-    expect(unseen.replies[0].text).toBe('You and the bot must both be in that chat.');
+    expect((await set()).replies[0].text).toBe(ACCESS_ERROR);
 
-    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', 1);
-    const seen = await handleCommand(env, message({ text: '/route set backup -100:9' }), 1000, ORIGIN);
-    expect(seen.replies[0].text).toMatch(TOKEN_RE);
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', NOW - 8 * 86_400_000);
+    expect((await set()).replies[0].text).toBe(ACCESS_ERROR);
+
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', NOW - 6 * 86_400_000);
+    expect((await set()).replies[0].text).toMatch(TOKEN_RE);
+  });
+
+  it.each([429, 500])('rejects on a temporary %i even after recent activity', async (status) => {
+    await activeUser();
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', NOW);
+    member = { status, body: { ok: false, description: 'Try later' } };
+
+    const res = await handleCommand(env, message({ text: '/route set backup -100' }), NOW, ORIGIN);
+
+    expect(res.replies[0].text).toBe(ACCESS_ERROR);
   });
 
   it('allows the caller own DM as the destination', async () => {

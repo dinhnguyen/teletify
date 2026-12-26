@@ -1,11 +1,11 @@
-import type { Env } from './types';
+import type { ChatInfo, ChatMember, Env } from './types';
 
 const API = 'https://api.telegram.org';
 
 interface TelegramResponse {
   ok?: boolean;
   description?: string;
-  result?: { title?: string; type?: string; username?: string; status?: string; is_member?: boolean };
+  result?: ChatInfo & ChatMember & { username?: string };
 }
 
 async function call(
@@ -91,30 +91,26 @@ export async function getMe(env: Env): Promise<string | null> {
   }
 }
 
-export async function getChatMember(env: Env, chatId: string, userId: number): Promise<boolean | null> {
+export async function getChatMember(
+  env: Env,
+  chatId: string,
+  userId: number,
+): Promise<{ member: ChatMember | null; hidden: boolean }> {
   try {
     const { status, data } = await call(env, 'getChatMember', { chat_id: chatId, user_id: userId });
-    if (status < 200 || status >= 300 || data.ok !== true) return null;
-    const member = data.result;
-    if (member?.status === 'restricted') return member.is_member === true;
-    return ['creator', 'administrator', 'member'].includes(member?.status ?? '');
+    if (status >= 200 && status < 300 && data.ok === true) return { member: data.result ?? null, hidden: false };
+    const hidden = status === 400 && /member list is inaccessible|CHAT_ADMIN_REQUIRED/.test(data.description ?? '');
+    return { member: null, hidden };
   } catch {
-    return null;
+    return { member: null, hidden: false };
   }
 }
 
-export async function getChat(
-  env: Env,
-  chatId: string,
-): Promise<{ ok: boolean; title?: string; type?: string }> {
+export async function getChat(env: Env, chatId: string): Promise<ChatInfo | null> {
   try {
     const { status, data } = await call(env, 'getChat', { chat_id: chatId });
-    return {
-      ok: status >= 200 && status < 300 && data.ok === true,
-      title: data.result?.title,
-      type: data.result?.type,
-    };
+    return status >= 200 && status < 300 && data.ok === true ? data.result ?? {} : null;
   } catch {
-    return { ok: false };
+    return null;
   }
 }

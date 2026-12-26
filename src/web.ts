@@ -4,7 +4,7 @@ import {
   getSession, getSourceByLabel, getUser, listSeenChats, listSources, listUsers,
   recordSeenChat, rotateSource, setSourceDestination, setUserActive, updateStatus,
 } from './db';
-import { CHAT_ACCESS_ERROR, isInChat } from './destination';
+import { CHAT_ACCESS_ERROR, checkPostAccess } from './destination';
 import { formatAge, formatNotification } from './format';
 import { handleGuide } from './guide';
 import { SECURITY_HEADERS, escapeHtml, page } from './page';
@@ -14,6 +14,7 @@ import type { Env, SeenChat, Source, User } from './types';
 const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const LABEL_ERROR = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
 const DEST_ERROR = 'Chat id must look like -1001234567890.';
+const DM_ERROR = 'The bot cannot message you. Open a private chat with it, press Start, and try again.';
 const SESSION_COOKIE = 'sid';
 const SESSION_SECONDS = 7 * 86_400;
 
@@ -212,7 +213,7 @@ function formPage(
           <div class="choices">
             ${choice('seen', 'dest-seen', 'Chat the bot has seen', 'Pick from chats the bot has received a message from.',
     `<select name="seen" aria-label="Seen chat"${values.mode === 'seen' ? '' : ' disabled'}>${picker}</select>`)}
-            ${choice('manual', 'dest-manual', 'Another chat', 'Paste a chat id. You and the bot must already be members.',
+            ${choice('manual', 'dest-manual', 'Another chat', 'Paste a chat id. The bot must be a member and you must be able to post there.',
     `<div class="inline">
                   <input type="text" name="chat_id" value="${escapeHtml(values.chatId)}" placeholder="-1001234567890" aria-label="Chat id"${values.mode === 'manual' ? '' : ' disabled'}>
                   <input type="number" name="thread_id" value="${escapeHtml(values.threadId)}" placeholder="Topic id (optional)" aria-label="Topic id"${values.mode === 'manual' ? '' : ' disabled'}>
@@ -295,6 +296,9 @@ async function resolveDestination(
     if (!match) {
       return { ok: false, error: 'That chat is not in the list. Pick another destination.' };
     }
+    if (match.chatId.startsWith('-') && !(await checkPostAccess(env, user.userId, match.chatId, now))) {
+      return { ok: false, error: CHAT_ACCESS_ERROR };
+    }
     return { ok: true, chatId: match.chatId, threadId: match.threadId || null };
   }
 
@@ -313,12 +317,18 @@ async function resolveDestination(
       return { ok: false, error: 'A topic id is only valid for a group chat.' };
     }
 
-    const chat = await getChat(env, values.chatId);
-    if (!chat.ok || (values.chatId.startsWith('-') && !(await isInChat(env, user.userId, values.chatId)))) {
-      return { ok: false, error: CHAT_ACCESS_ERROR };
+    if (!values.chatId.startsWith('-')) {
+      const chat = await getChat(env, values.chatId);
+      if (!chat) return { ok: false, error: DM_ERROR };
+      await recordSeenChat(env.DB, user.userId, values.chatId, 0, null, chat.type ?? 'private', now);
+      return { ok: true, chatId: values.chatId, threadId: null };
     }
 
-    await recordSeenChat(env.DB, user.userId, values.chatId, thread ?? 0, chat.title ?? null, chat.type ?? 'unknown', now);
+    const access = await checkPostAccess(env, user.userId, values.chatId, now);
+    if (!access) return { ok: false, error: CHAT_ACCESS_ERROR };
+
+    const { chat, seenAt } = access;
+    await recordSeenChat(env.DB, user.userId, values.chatId, thread ?? 0, chat.title ?? null, chat.type ?? 'unknown', seenAt);
     return { ok: true, chatId: values.chatId, threadId: thread };
   }
 
