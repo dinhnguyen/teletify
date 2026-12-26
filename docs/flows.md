@@ -109,6 +109,7 @@ sequenceDiagram
   B->>D: UPDATE sources SET token_hash=new WHERE id
   B-->>U: DM the new token
   Note over D: The old token returns 401 immediately, last_* is kept
+  Note over B: If the DM fails, the old token is restored
 ```
 
 ## Case 5: Checking delivery status
@@ -122,7 +123,7 @@ sequenceDiagram
 
   U->>B: /status
   B->>D: SELECT label, last_at, last_ok, last_code FROM sources WHERE user_id
-  B-->>U: backup | 2 minutes ago | ok, cv | 3 hours ago | error 502
+  B-->>U: backup | 2 minutes ago | ok, cv | 3 hours ago | error 403: Forbidden
 ```
 
 If the age grows with no new write, the job never called the Worker. There is no other signal.
@@ -209,7 +210,7 @@ sequenceDiagram
     alt Bot is a member
       W->>D: INSERT sources(chat_id, thread_id)
       W->>D: UPSERT seen_chats
-    else Bad id or bot not a member
+    else Bad id, or bot or user not a member
       W-->>U: 400, the bot is not in that chat
     end
   else Set later in Telegram
@@ -220,7 +221,7 @@ sequenceDiagram
 ```
 
 - The POST response is the token page itself, no redirect, so the plaintext token never exists anywhere else.
-- `seen_chats` is written from every message update and keyed by `from.id`, so the picker never lists another user's groups.
+- `seen_chats` is written from every message update sent by an active user and keyed by `from.id`, so the picker never lists another user's groups.
 - A group appears in the picker only after the bot receives a message from it. Otherwise paste the chat id.
 - Rotating from the dashboard returns the same token page.
 

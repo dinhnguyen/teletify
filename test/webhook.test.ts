@@ -1,18 +1,28 @@
 import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInvite, createUserIfAbsent, getUser, listSeenChats } from '../src/db';
+import { hashToken } from '../src/auth';
+import {
+  createInvite, createSource, createUserIfAbsent, findSourceByToken, getSourceByLabel, getUser,
+  listSeenChats, setUserActive,
+} from '../src/db';
 import type { Env } from '../src/types';
 import { parseCallback, parseMessage } from '../src/update';
 import { handleWebhook } from '../src/webhook';
 import { resetDb } from './helpers';
 
 let calls: Array<{ url: string; payload: Record<string, unknown> }> = [];
+let blockedChat: string | null = null;
 
 beforeEach(async () => {
   await resetDb();
   calls = [];
+  blockedChat = null;
   vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
-    calls.push({ url: String(input), payload: JSON.parse(String(init?.body ?? '{}')) });
+    const payload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    calls.push({ url: String(input), payload });
+    if (blockedChat !== null && payload.chat_id === blockedChat) {
+      return Response.json({ ok: false, description: 'Forbidden' }, { status: 403 });
+    }
     return Response.json({ ok: true, result: { message_id: 1 } });
   });
 });
@@ -71,6 +81,11 @@ describe('parseMessage', () => {
     });
     expect(parseCallback(update())).toBeNull();
   });
+
+  it('keeps a thread id only for forum topics', () => {
+    expect(parseMessage(update({ message_thread_id: 7, is_topic_message: true }))!.threadId).toBe(7);
+    expect(parseMessage(update({ message_thread_id: 7 }))!.threadId).toBeNull();
+  });
 });
 
 describe('webhook secret', () => {
@@ -98,6 +113,68 @@ describe('webhook secret', () => {
     expect(res.status).toBe(401);
     expect(calls).toHaveLength(0);
   });
+
+  it('rejects an empty header when the secret is not configured', async () => {
+    const res = await handleWebhook(
+      { ...env, WEBHOOK_SECRET: undefined as unknown as string },
+      new Request('http://example.com/webhook', {
+        method: 'POST',
+        headers: { 'X-Telegram-Bot-Api-Secret-Token': '' },
+        body: JSON.stringify(update()),
+      }),
+      1000,
+      'http://example.com',
+    );
+
+    expect(res.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('undelivered tokens', () => {
+  const group = { chat: { id: -1001, type: 'supergroup', title: 'Crew' } };
+  const notice = 'Hung, I could not message you privately, so the command was not completed. Open a private chat with me, press Start, and try again.';
+
+  beforeEach(async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    blockedChat = '42';
+  });
+
+  it('keeps the old token when a rotated token cannot be sent', async () => {
+    const hash = await hashToken('src_old');
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: hash, chatId: '-1001', threadId: null, createdAt: 0,
+    });
+
+    await post(update({ ...group, text: '/route rotate backup' }));
+
+    expect(await findSourceByToken(env.DB, hash)).toMatchObject({ label: 'backup' });
+    expect(calls.map((c) => [c.url.split('/').pop(), c.payload.chat_id])).toEqual([
+      ['sendMessage', '42'],
+      ['sendMessage', '-1001'],
+    ]);
+    expect(calls[1].payload.text).toBe(notice);
+  });
+
+  it.each(['/route here backup', '/route set backup -1001'])('removes the source when %s cannot send its token', async (text) => {
+    await post(update({ ...group, text }));
+
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+    expect(calls.at(-1)!.payload.text).toBe(notice);
+    expect(calls.some((c) => c.url.endsWith('/deleteMessage'))).toBe(false);
+  });
+
+  it('keeps the old token when the private reply fails', async () => {
+    const hash = await hashToken('src_old');
+    await createSource(env.DB, {
+      userId: 42, label: 'backup', tokenHash: hash, chatId: '42', threadId: null, createdAt: 0,
+    });
+
+    await post(update({ text: '/route rotate backup' }));
+
+    expect(await findSourceByToken(env.DB, hash)).toMatchObject({ label: 'backup' });
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe('webhook handling', () => {
@@ -124,6 +201,7 @@ describe('webhook handling', () => {
     const res = await post(update({
       chat: { id: -1001, type: 'supergroup', title: 'Crew' },
       message_thread_id: 7,
+      is_topic_message: true,
       text: '/route here backup',
     }));
 
@@ -163,10 +241,23 @@ describe('webhook handling', () => {
     expect(calls[1].payload).toEqual({ callback_query_id: 'cb1' });
   });
 
+  it('does not record chats for strangers or locked users', async () => {
+    await post(update({ text: 'hello' }));
+    expect(await listSeenChats(env.DB, 42)).toEqual([]);
+
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await setUserActive(env.DB, 42, 0);
+    await post(update({ text: 'hello' }));
+    expect(await listSeenChats(env.DB, 42)).toEqual([]);
+  });
+
   it('records the sender seen chat with title and thread', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+
     await post(update({
       chat: { id: -1001, type: 'supergroup', title: 'Crew' },
       message_thread_id: 7,
+      is_topic_message: true,
       text: 'hello',
     }));
 
@@ -176,6 +267,9 @@ describe('webhook handling', () => {
   });
 
   it('records seen chats per sender', async () => {
+    await createUserIfAbsent(env.DB, 42, 'Hung', 'user', 0);
+    await createUserIfAbsent(env.DB, 43, 'Other', 'user', 0);
+
     await post(update({
       chat: { id: -1001, type: 'supergroup', title: 'Crew' },
       text: 'hello',

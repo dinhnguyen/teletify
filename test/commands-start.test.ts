@@ -121,6 +121,22 @@ describe('accounts and invites', () => {
     expect(await getUser(env.DB, 43)).toBeNull();
   });
 
+  it('does not redeem a code in a group', async () => {
+    await createInvite(env.DB, 'ABC12345', 1, 5000, 100);
+
+    const result = await handleCommand(
+      env,
+      message({ chatId: '-1001', chatType: 'supergroup', text: '/start ABC12345' }),
+      1000,
+      ORIGIN,
+    );
+
+    expect(result.replies[0].text).toBe('Send /start <code> to me in a private chat.');
+    expect(result.deleteCommand).toBe(true);
+    expect(await getUser(env.DB, 42)).toBeNull();
+    expect(await env.DB.prepare('SELECT uses_left FROM invites').first()).toEqual({ uses_left: 1 });
+  });
+
   it('rejects expired codes', async () => {
     await createInvite(env.DB, 'OLD99999', 1, 500, 100);
 

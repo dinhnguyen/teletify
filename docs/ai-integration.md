@@ -74,7 +74,7 @@ Supported tags: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<a hre
 | 405 | `{"error":"method"}` | Method is not `POST` | Use `POST` |
 | 409 | `{"error":"not_routed"}` | The source has no destination | Route it in Telegram, then retry |
 | 413 | `{"error":"too_large"}` | Body is over 64 KB | Send less text |
-| 502 | `{"error":"telegram","code":N}` | Telegram rejected the message | Retry only when `code` is 429 or 5xx |
+| 502 | `{"error":"telegram","code":N}` | Telegram rejected the message | Retry only when `code` is 0, 429 or 5xx |
 
 `code` in a `502` is Telegram's status, not Teletify's. There is no queue: a `502` means the message was not delivered.
 
@@ -82,7 +82,7 @@ Supported tags: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<a hre
 
 - Do not retry `400`, `401`, `405`, `409`, or `413`. Fix the request or the source first.
 - Retry network errors and HTTP `5xx` only, with a bounded backoff.
-- A `502` whose `code` is a `4xx` is a permanent Telegram rejection. Do not retry it.
+- A `502` whose `code` is a `4xx` other than `429` is a permanent Telegram rejection. Do not retry it.
 - A retry can duplicate a message if the first call reached Telegram but the response was lost. Add a short dedupe window if duplicates matter.
 - Telegram rate limits apply: about one message per second per chat, and about 30 per second across the bot. A `502` with `code: 429` means the caller is over the limit.
 
@@ -189,7 +189,7 @@ prefix; the server does that. The server truncates at 4000 characters.
 
 Treat 200 {"ok":true} as success. Do not retry 400, 401, 405, 409, or 413. Retry network
 errors and 5xx with bounded backoff. For 502, the "code" field is Telegram's
-status; do not retry a 502 whose code is 4xx.
+status; do not retry a 502 whose code is 4xx other than 429.
 
 Use one token per source. Keep the notification failure from crashing the main
 job unless the user asks for that behavior.

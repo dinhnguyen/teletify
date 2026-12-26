@@ -52,7 +52,7 @@ describe('/status', () => {
     const result = await handleCommand(env, message(), NOW, ORIGIN);
 
     expect(result.replies[0].text).toBe([
-      'alerts | 3 hours ago | error 403',
+      'alerts | 3 hours ago | error 403: Forbidden',
       'backup | 2 minutes ago | ok',
       'idle | never sent',
       'pending | not routed',

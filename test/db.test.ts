@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import {
   consumeInvite, createInvite, createLoginToken, createSession, createSource, createUserIfAbsent,
-  deleteExpiredAuth, findSourceByToken, getSession, getUser, listSeenChats, listSources,
+  deleteExpiredAuth, deleteOrphanSeenChats, findSourceByToken, getSession, getUser, listSeenChats, listSources,
   recordSeenChat, rotateSource, setSourceDestination, setUserActive,
 } from '../src/db';
 
@@ -77,6 +77,19 @@ describe('seen chats', () => {
     const chats = await listSeenChats(env.DB, 42);
     expect(chats).toHaveLength(1);
     expect(chats[0]).toMatchObject({ chatId: '-100', title: 'Backup crew renamed' });
+  });
+});
+
+describe('seen chat cleanup', () => {
+  it('deletes rows that belong to no user', async () => {
+    await createUserIfAbsent(env.DB, 42, 'A', 'user', 0);
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'group', 10);
+    await env.DB.prepare("INSERT INTO seen_chats VALUES (999, '-100', 0, 'Crew', 'group', 10)").run();
+
+    await deleteOrphanSeenChats(env.DB);
+
+    expect(await listSeenChats(env.DB, 42)).toHaveLength(1);
+    expect(await listSeenChats(env.DB, 999)).toHaveLength(0);
   });
 });
 

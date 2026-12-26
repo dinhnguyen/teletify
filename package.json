@@ -12,7 +12,8 @@
     "test": "vitest run",
     "mcp": "tsx mcp/server.ts",
     "migrate:local": "wrangler d1 migrations apply teletify --local",
-    "migrate:remote": "wrangler d1 migrations apply teletify --remote"
+    "migrate:remote": "wrangler d1 migrations apply teletify --remote",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",
@@ -24,7 +25,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20261209.1",
     "tsx": "4.23.15",
     "typescript": "^7.0.2",

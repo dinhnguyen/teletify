@@ -12,7 +12,7 @@ A source posts to `POST /ingest` with its token. The Worker checks the token has
 ## Requirements
 
 - A Cloudflare account with Workers and D1.
-- Node.js 20 or newer.
+- Node.js 22.19 or newer.
 - A Telegram bot created with [@BotFather](https://t.me/BotFather).
 
 ## Deploy

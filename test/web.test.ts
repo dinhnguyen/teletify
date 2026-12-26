@@ -62,6 +62,10 @@ describe('login', () => {
     expect(anonymous.status).toBe(302);
     expect(anonymous.headers.get('Location')).toBe('/login');
 
+    const signedOut = await get(null, '/login');
+    expect(signedOut.status).toBe(200);
+    expect(await signedOut.text()).not.toContain('Link expired');
+
     const id = generateId();
     await createLoginToken(env.DB, id, 42, 9_999_999_999_999);
 
@@ -132,6 +136,7 @@ describe('source creation', () => {
     const cookie = await login();
 
     telegram.push({ status: 200, body: { ok: true, result: { title: 'Crew', type: 'supergroup' } } });
+    telegram.push({ status: 200, body: { ok: true, result: { status: 'member' } } });
     const ok = await post(cookie, '/sources/new', {
       label: 'backup', mode: 'manual', chat_id: '-1001', thread_id: '7',
     });
@@ -146,7 +151,17 @@ describe('source creation', () => {
     });
 
     expect(bad.status).toBe(400);
-    expect(await bad.text()).toContain('The bot is not in that chat.');
+    expect(await bad.text()).toContain('You and the bot must both be in that chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
+
+    telegram.push({ status: 200, body: { ok: true, result: { title: 'Private crew', type: 'supergroup' } } });
+    telegram.push({ status: 200, body: { ok: true, result: { status: 'left' } } });
+    const outsider = await post(cookie, '/sources/new', {
+      label: 'other', mode: 'manual', chat_id: '-2002',
+    });
+
+    expect(outsider.status).toBe(400);
+    expect(await outsider.text()).not.toContain('Private crew');
     expect(await getSourceByLabel(env.DB, 42, 'other')).toBeNull();
   });
 
@@ -248,6 +263,10 @@ describe('rotate and delete', () => {
       userId: 43, label: 'cv', tokenHash: 'h2', chatId: '43', threadId: null, createdAt: 0,
     });
     const cookie = await login();
+
+    const dashboard = await (await get(cookie, '/')).text();
+    expect(dashboard).toContain("return confirm('Rotate backup?");
+    expect(dashboard).toContain("return confirm('Delete backup?");
 
     const rotated = await post(cookie, '/rotate', { label: 'backup' });
     expect(rotated.status).toBe(200);
@@ -416,6 +435,7 @@ describe('guide', () => {
   });
 
   it('shows the bot and invite code from the link', async () => {
+    telegram.push({ status: 200, body: { ok: true, result: { username: 'TeletifyBot' } } });
     const res = await get(null, '/guide?bot=TeletifyBot&code=ABC12345');
 
     expect(res.status).toBe(200);
@@ -423,6 +443,14 @@ describe('guide', () => {
     expect(html).toContain('@TeletifyBot');
     expect(html).toContain('/start ABC12345');
     expect(html).toContain('https://t.me/TeletifyBot?start=ABC12345');
+  });
+
+  it('ignores a bot that is not this one', async () => {
+    telegram.push({ status: 200, body: { ok: true, result: { username: 'TeletifyBot' } } });
+    const html = await (await get(null, '/guide?bot=evil_bot&code=ABC12345')).text();
+
+    expect(html).not.toContain('evil_bot');
+    expect(html).toContain('/start ABC12345');
   });
 
   it('ignores malformed invite parameters', async () => {

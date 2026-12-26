@@ -1,4 +1,4 @@
-import { deleteExpiredAuth } from './db';
+import { deleteExpiredAuth, deleteOrphanSeenChats } from './db';
 import { handleIngest } from './ingest';
 import type { Env } from './types';
 import { handleWeb } from './web';
@@ -23,5 +23,6 @@ export default {
 
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     await deleteExpiredAuth(env.DB, Date.now());
+    await deleteOrphanSeenChats(env.DB);
   },
 } satisfies ExportedHandler<Env>;

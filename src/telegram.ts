@@ -5,7 +5,7 @@ const API = 'https://api.telegram.org';
 interface TelegramResponse {
   ok?: boolean;
   description?: string;
-  result?: { title?: string; type?: string; username?: string };
+  result?: { title?: string; type?: string; username?: string; status?: string; is_member?: boolean };
 }
 
 async function call(
@@ -86,6 +86,18 @@ export async function getMe(env: Env): Promise<string | null> {
     const { status, data } = await call(env, 'getMe', {});
     if (status < 200 || status >= 300 || data.ok !== true) return null;
     return data.result?.username ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getChatMember(env: Env, chatId: string, userId: number): Promise<boolean | null> {
+  try {
+    const { status, data } = await call(env, 'getChatMember', { chat_id: chatId, user_id: userId });
+    if (status < 200 || status >= 300 || data.ok !== true) return null;
+    const member = data.result;
+    if (member?.status === 'restricted') return member.is_member === true;
+    return ['creator', 'administrator', 'member'].includes(member?.status ?? '');
   } catch {
     return null;
   }

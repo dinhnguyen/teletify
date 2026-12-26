@@ -1,9 +1,10 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashToken } from '../src/auth';
 import { handleCommand } from '../src/commands';
 import {
-  createSource, createUserIfAbsent, findSourceByToken, getSourceByLabel, setUserActive,
+  createSource, createUserIfAbsent, findSourceByToken, getSourceByLabel, recordSeenChat,
+  setUserActive,
 } from '../src/db';
 import type { TelegramMessage } from '../src/types';
 import { resetDb } from './helpers';
@@ -11,7 +12,17 @@ import { resetDb } from './helpers';
 const ORIGIN = 'http://example.com';
 const TOKEN_RE = /^Source (\w+) created\.\nToken: (src_[A-Za-z0-9]{32})\nShown only once\.$/;
 
-beforeEach(resetDb);
+let member: { status: number; body: unknown };
+
+beforeEach(async () => {
+  await resetDb();
+  member = { status: 200, body: { ok: true, result: { status: 'member' } } };
+  vi.stubGlobal('fetch', async () => Response.json(member.body, { status: member.status }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function message(overrides: Partial<TelegramMessage> = {}): TelegramMessage {
   return {
@@ -179,6 +190,33 @@ describe('/route set', () => {
 
     expect(result.replies[0].text).toBe('You can only route to your own DM or to a group chat.');
     expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+  });
+
+  it.each([
+    { status: 'left' },
+    { status: 'kicked' },
+    { status: 'restricted', is_member: false },
+  ])('rejects a group the caller is not in: %o', async (result) => {
+    await activeUser();
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', 1);
+    member = { status: 200, body: { ok: true, result } };
+
+    const res = await handleCommand(env, message({ text: '/route set backup -100' }), 1000, ORIGIN);
+
+    expect(res.replies[0].text).toBe('You and the bot must both be in that chat.');
+    expect(await getSourceByLabel(env.DB, 42, 'backup')).toBeNull();
+  });
+
+  it('falls back to seen chats when Telegram cannot check membership', async () => {
+    await activeUser();
+    member = { status: 400, body: { ok: false, description: 'Bad Request: member list is inaccessible' } };
+
+    const unseen = await handleCommand(env, message({ text: '/route set backup -100' }), 1000, ORIGIN);
+    expect(unseen.replies[0].text).toBe('You and the bot must both be in that chat.');
+
+    await recordSeenChat(env.DB, 42, '-100', 0, 'Crew', 'supergroup', 1);
+    const seen = await handleCommand(env, message({ text: '/route set backup -100:9' }), 1000, ORIGIN);
+    expect(seen.replies[0].text).toMatch(TOKEN_RE);
   });
 
   it('allows the caller own DM as the destination', async () => {

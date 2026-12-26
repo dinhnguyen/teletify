@@ -66,9 +66,9 @@ Supported tags: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<s>`, `<del>`, `<a hre
 | 405 | `{"error":"method"}` | Method is not `POST` | No, use `POST` |
 | 409 | `{"error":"not_routed"}` | The source has no destination | No, route it in Telegram |
 | 413 | `{"error":"too_large"}` | Body is over 64 KB | No, send less text |
-| 502 | `{"error":"telegram","code":429}` | Telegram rejected the message | Yes, with backoff |
+| 502 | `{"error":"telegram","code":N}` | Telegram rejected the message | Only when `code` is 0, 429 or 5xx, with backoff |
 
-- There is no queue. A `502` means the message was not delivered. Retry on network errors and 5xx only.
+- There is no queue. A `502` means the message was not delivered. Retry on network errors and 5xx only. A `502` whose `code` is any other 4xx is permanent, so fix the source or the message instead. `code: 0` means the Worker could not reach Telegram.
 - A retry can duplicate a message if the first call reached Telegram but the response was lost. Use a short dedupe window in the caller if duplicates matter.
 - `last_*` status is best effort. A failed status write does not change the response.
 

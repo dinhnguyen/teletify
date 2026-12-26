@@ -2,13 +2,15 @@ import { match } from 'ts-pattern';
 import { generateCode, generateId, generateToken, hashToken } from './auth';
 import {
   consumeInvite, createInvite, createLoginToken, createSource, createUserIfAbsent, deleteSource,
-  getSourceByLabel, getUser, listSources, rotateSource, setSourceDestination,
+  getSourceByLabel, getUser, listSources, restoreTokenHash, rotateSource, setSourceDestination,
 } from './db';
+import { CHAT_ACCESS_ERROR, isInChat } from './destination';
 import { formatAge } from './format';
 import { getMe } from './telegram';
 import type { CommandResult, Env, TelegramMessage, User } from './types';
 
 const UNKNOWN = 'Unknown command. Type /help for the list.';
+const START_PRIVATE = 'Send /start <code> to me in a private chat.';
 const NOT_ACTIVATED = 'Not activated. Use /start <code>.';
 const LABEL_ERROR = 'Labels may contain letters, digits, underscore and hyphen, up to 32 characters.';
 const DEST_ERROR = 'Destination must look like -1001234567890 or -1001234567890:7.';
@@ -45,6 +47,7 @@ interface RouteOptions {
   dm?: boolean;
   copy?: string;
   groupNotice?: string;
+  undo?: () => Promise<unknown>;
 }
 
 function routeReply(msg: TelegramMessage, text: string, options: RouteOptions = {}): CommandResult {
@@ -59,7 +62,7 @@ function routeReply(msg: TelegramMessage, text: string, options: RouteOptions = 
   if (toDm && options.groupNotice) {
     replies.push({ chatId: msg.chatId, threadId: msg.threadId, text: options.groupNotice });
   }
-  return { replies, deleteCommand: group };
+  return { replies, deleteCommand: group, ...(options.undo ? { undo: options.undo } : {}) };
 }
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -117,6 +120,7 @@ async function routeHere(
       dm: true,
       copy: token,
       groupNotice: `${msg.fromFirstName}, source ${label} created. Check your private chat with the bot for its token.`,
+      undo: () => deleteSource(env.DB, userId, label),
     },
   );
 }
@@ -138,6 +142,13 @@ async function routeSet(
   }
   if (!destination.chatId.startsWith('-') && destination.threadId !== null) {
     return routeReply(msg, THREAD_GROUP_ERROR);
+  }
+  if (
+    destination.chatId.startsWith('-') &&
+    destination.chatId !== msg.chatId &&
+    !(await isInChat(env, userId, destination.chatId))
+  ) {
+    return routeReply(msg, CHAT_ACCESS_ERROR);
   }
 
   const existing = await getSourceByLabel(env.DB, userId, label);
@@ -164,6 +175,7 @@ async function routeSet(
       dm: true,
       copy: token,
       groupNotice: `${msg.fromFirstName}, source ${label} created. Check your private chat with the bot for its token.`,
+      undo: () => deleteSource(env.DB, userId, label),
     },
   );
 }
@@ -191,7 +203,7 @@ async function statusList(
   const lines = sources.map((s) => {
     if (s.chatId === null) return `${s.label} | not routed`;
     if (s.lastAt === null) return `${s.label} | never sent`;
-    const state = s.lastOk === 1 ? 'ok' : `error ${s.lastCode}`;
+    const state = s.lastOk === 1 ? 'ok' : `error ${s.lastCode}${s.lastError ? `: ${s.lastError}` : ''}`;
     return `${s.label} | ${formatAge(now - s.lastAt)} | ${state}`;
   });
   return routeReply(msg, lines.join('\n'));
@@ -217,8 +229,12 @@ async function routeRotate(
 ): Promise<CommandResult> {
   if (!label || !LABEL_RE.test(label)) return routeReply(msg, LABEL_ERROR);
 
+  const existing = await getSourceByLabel(env.DB, userId, label);
+  if (!existing) return routeReply(msg, `No source ${label}.`);
+
   const token = generateToken();
-  const rotated = await rotateSource(env.DB, userId, label, await hashToken(token));
+  const tokenHash = await hashToken(token);
+  const rotated = await rotateSource(env.DB, userId, label, tokenHash);
   if (!rotated) return routeReply(msg, `No source ${label}.`);
 
   return routeReply(
@@ -228,6 +244,7 @@ async function routeRotate(
       dm: true,
       copy: token,
       groupNotice: `${msg.fromFirstName}, new token for ${label} created. Check your private chat with the bot.`,
+      undo: () => restoreTokenHash(env.DB, tokenHash, existing.tokenHash),
     },
   );
 }
@@ -255,6 +272,7 @@ export async function handleCommand(
 
   return match(parsed.name)
     .with('/start', async () => {
+      if (msg.chatType !== 'private') return routeReply(msg, START_PRIVATE);
       if (user) return reply(msg, 'Already activated.');
 
       const code = parsed.args[0];

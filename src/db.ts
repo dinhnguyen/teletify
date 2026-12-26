@@ -212,6 +212,10 @@ export async function rotateSource(
   return result.meta.changes === 1;
 }
 
+export async function restoreTokenHash(db: D1Database, current: string, previous: string): Promise<void> {
+  await db.prepare('UPDATE sources SET token_hash = ? WHERE token_hash = ?').bind(previous, current).run();
+}
+
 export async function recordSeenChat(
   db: D1Database,
   userId: number,
@@ -224,12 +228,17 @@ export async function recordSeenChat(
   await db
     .prepare(
       `INSERT INTO seen_chats (user_id, chat_id, thread_id, title, type, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+       WHERE EXISTS (SELECT 1 FROM users WHERE user_id = ?1 AND active = 1)
        ON CONFLICT (user_id, chat_id, thread_id) DO UPDATE SET
          title = excluded.title, type = excluded.type, updated_at = excluded.updated_at`,
     )
     .bind(userId, chatId, threadId, title, type, now)
     .run();
+}
+
+export async function deleteOrphanSeenChats(db: D1Database): Promise<void> {
+  await db.prepare('DELETE FROM seen_chats WHERE user_id NOT IN (SELECT user_id FROM users)').run();
 }
 
 export async function listSeenChats(db: D1Database, userId: number): Promise<SeenChat[]> {

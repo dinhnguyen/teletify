@@ -64,4 +64,5 @@ export interface TelegramMessage {
 export interface CommandResult {
   replies: Outgoing[];
   deleteCommand: boolean;
+  undo?: () => Promise<unknown>;
 }

@@ -61,7 +61,7 @@ export function parseMessage(update: unknown): TelegramMessage | null {
     chatId: String(chatId),
     chatType,
     chatTitle: typeof title === 'string' ? title : null,
-    threadId: typeof threadId === 'number' ? threadId : null,
+    threadId: message.is_topic_message === true && typeof threadId === 'number' ? threadId : null,
     fromId,
     fromFirstName,
     text,

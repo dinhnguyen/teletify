@@ -29,7 +29,7 @@ Every source sends `POST /ingest` with its own token. The Worker hashes the toke
 ## Functional requirements: accounts
 
 - The admin runs `/invite [uses] [days]`. Defaults: 1 use, 7 days.
-- A new user runs `/start <code>`. The Worker checks the code is valid and has uses left, writes the `users` row with `first_name` from Telegram, then decrements the invite.
+- A new user runs `/start <code>` in a private chat. The Worker checks the code is valid and has uses left, writes the `users` row with `first_name` from Telegram, then decrements the invite.
 - Bad, expired, or exhausted codes all return the same rejection message.
 - The admin can lock a user by setting `active = 0`. A locked user cannot run commands and their sources stop sending.
 
@@ -47,14 +47,14 @@ Every source sends `POST /ingest` with its own token. The Worker hashes the toke
 ## Functional requirements: Telegram commands and source management
 
 - `/route here <label>`: sent in the chat or topic that should receive messages. Creates the source with `chat_id` and `message_thread_id` from the command message and returns a token. If the label already exists and has no destination, it binds the existing source instead and issues no new token. If the label is routed elsewhere, it reports that the label already exists.
-- `/route set <label> <chat_id>[:thread_id]`: creates the source at that destination, or moves an existing source there. Moving keeps the token. The chat must be the sender's own DM or a group/channel.
+- `/route set <label> <chat_id>[:thread_id]`: creates the source at that destination, or moves an existing source there. Moving keeps the token. The chat must be the sender's own DM or a group/channel the sender belongs to.
 - `/id`: replies with the current `chat_id` and topic id, for the manual path.
 - `/route del <label>`: deletes the source and revokes its token.
 - `/route rotate <label>`: issues a new token, the old one stops working immediately, destination and status are kept. The web UI offers the same action.
 - `/route list`: lists the caller's sources, never the token.
 - `/status`: latest delivery status per source, see below.
 - Commands only run when `from.id` is an active user in `users`. `/invite` and account commands are admin only.
-- Commands in groups: the bot deletes the command message after handling it when it has permission. The token is never shown in the group; the bot sends it to the caller's private chat. If the caller has not pressed Start, the bot reports an error and leaves the command message.
+- Commands in groups: the bot deletes the command message after handling it when it has permission. The token is never shown in the group; the bot sends it to the caller's private chat. If the caller has not pressed Start, the bot reports an error, undoes the token change, and leaves the command message.
 
 ### `/status`
 
@@ -62,10 +62,10 @@ One line per source with the label, age of the last send, and result:
 
 ```
 backup | 2 minutes ago | ok
-cv | 3 hours ago | error 502
+cv | 3 hours ago | error 403: Forbidden: bot was kicked from the group chat
 ```
 
-- One `SELECT label, last_at, last_ok, last_code FROM sources WHERE user_id = ?`.
+- One `SELECT label, last_at, last_ok, last_code, last_error FROM sources WHERE user_id = ?`.
 - A source with no destination is listed as `backup | not routed`.
 - `last_*` is written after each `/ingest`, on the same row as the source, so rotating the token keeps the status.
 - This is delivery status, not job status. If a job never runs, nothing is written and the age keeps growing; that is the only signal.
@@ -74,7 +74,7 @@ cv | 3 hours ago | error 502
 
 - The Worker serves a page for the signed-in user to view sources, create sources, edit destinations, send a test message, rotate tokens, delete sources, and view status. The admin also gets a page to create invite codes and lock users.
 - Creating a source asks for a label and a destination. The destination is one of: a chat the bot has seen (recorded per user), a chat id typed by hand (checked with `getChat`), or "set later in Telegram". The web UI can change or clear a destination later, and the bot commands remain available.
-- A source can target only its owner's private chat or a group/channel (a negative chat id). A hand-typed or `/route set` destination that is another person's private chat is rejected, so one user cannot post into another user's DM.
+- A source can target only its owner's private chat or a group/channel (a negative chat id). A hand-typed or `/route set` destination that is another person's private chat is rejected, so one user cannot post into another user's DM. For a group or channel, the Worker checks with `getChatMember` that the user belongs to it; if Telegram cannot answer, the chat must already be in the user's `seen_chats`.
 - The token is shown exactly once, in the response to the create or rotate request, on a page served with `Cache-Control: no-store`. It is never shown again afterward.
 - Sign in with `/login` in the bot's private chat: the bot sends a one-time link that expires in 5 minutes. The link becomes a session cookie `HttpOnly`, `Secure`, valid for 7 days.
 - There is no password login.
@@ -141,7 +141,7 @@ CREATE TABLE sessions (
 - `token_hash` has a unique index, so every send is a key lookup, not a table scan.
 - The latest delivery status sits on the `sources` row itself, so `/status` is one SELECT.
 - `sources.chat_id` is NULL until the source is routed. `POST /ingest` returns 409 for such a row.
-- `seen_chats` is written from every message update, keyed by the user who sent it, so the web picker lists only chats that user has used. `thread_id = 0` means no topic. A chat appears only after the bot has received a message from it.
+- `seen_chats` is written from every message update sent by an active user, keyed by the user who sent it, so the web picker lists only chats that user has used. `thread_id = 0` means no topic. A chat appears only after the bot has received a message from it.
 
 ## Security and permissions
 

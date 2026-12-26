@@ -4,8 +4,10 @@ import { answerCallbackQuery, deleteMessage, sendMessage } from './telegram';
 import type { CommandResult, Env, TelegramCallback } from './types';
 import { parseCallback, parseMessage } from './update';
 
-function secretMatches(provided: string | null, expected: string): boolean {
-  if (provided === null) return false;
+const DM_FAILED = 'I could not message you privately, so the command was not completed. Open a private chat with me, press Start, and try again.';
+
+function secretMatches(provided: string | null, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
   const encoder = new TextEncoder();
   const a = encoder.encode(provided);
   const b = encoder.encode(expected);
@@ -46,12 +48,6 @@ export async function handleWebhook(
     return new Response('ok');
   }
 
-  try {
-    await recordSeenChat(env.DB, msg.fromId, msg.chatId, msg.threadId ?? 0, msg.chatTitle, msg.chatType, now);
-  } catch (error) {
-    console.error('recordSeenChat failed', error);
-  }
-
   let result: CommandResult;
   try {
     result = await handleCommand(env, msg, now, origin);
@@ -60,8 +56,30 @@ export async function handleWebhook(
     return new Response('ok');
   }
 
-  for (const outgoing of result.replies) {
-    await sendMessage(env, outgoing.chatId, outgoing.threadId, outgoing.text, null, outgoing.copy);
+  try {
+    await recordSeenChat(env.DB, msg.fromId, msg.chatId, msg.threadId ?? 0, msg.chatTitle, msg.chatType, now);
+  } catch (error) {
+    console.error('recordSeenChat failed', error);
+  }
+
+  const [primary, ...notices] = result.replies;
+  if (primary) {
+    const sent = await sendMessage(env, primary.chatId, primary.threadId, primary.text, null, primary.copy);
+    if (!sent.ok) {
+      try {
+        await result.undo?.();
+      } catch (error) {
+        console.error('undo failed', error);
+      }
+      if (primary.chatId !== msg.chatId) {
+        await sendMessage(env, msg.chatId, msg.threadId, `${msg.fromFirstName}, ${DM_FAILED}`, null);
+      }
+      return new Response('ok');
+    }
+  }
+
+  for (const notice of notices) {
+    await sendMessage(env, notice.chatId, notice.threadId, notice.text, null, notice.copy);
   }
 
   if (result.deleteCommand && (msg.chatType === 'group' || msg.chatType === 'supergroup')) {
